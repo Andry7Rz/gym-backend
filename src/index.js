@@ -7,7 +7,9 @@ const assignmentRoutes = require('./routes/assignment.routes');
 const authRoutes = require('./routes/auth.routes');
 const exerciseRoutes = require('./routes/exercise.routes');
 const historyRoutes = require('./routes/history.routes');
+const profileRoutes = require('./routes/profile.routes');
 const routineRoutes = require('./routes/routine.routes');
+const trainerClientRoutes = require('./routes/trainerClient.routes');
 
 const app = express();
 
@@ -23,7 +25,9 @@ app.use('/api/assignments', assignmentRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/exercises', exerciseRoutes);
 app.use('/api/history', historyRoutes);
+app.use('/api/profiles', profileRoutes);
 app.use('/api/routines', routineRoutes);
+app.use('/api/trainer-client', trainerClientRoutes);
 
 const PORT = process.env.PORT || 4000;
 app.listen(PORT, () => {
