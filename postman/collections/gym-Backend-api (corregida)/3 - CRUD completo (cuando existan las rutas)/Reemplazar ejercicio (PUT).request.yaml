@@ -1,0 +1,18 @@
+$kind: http-request
+url: "{{url}}/exercises/{{exercise_id}}"
+method: PUT
+body:
+  type: json
+  content: |-
+    {
+      "name": "Jalón al pecho (editado)",
+      "description": "Tracción vertical enfocada en espalda alta y dorsales.",
+      "muscle_group": "BACK",
+      "equipment_required": "CABLE",
+      "difficulty_level": "BEGINNER"
+    }
+scripts:
+  - type: afterResponse
+    code: pm.test("Actualizado con PUT (200)", () => pm.response.to.have.status(200));
+    language: text/javascript
+order: 2000

@@ -1,0 +1,18 @@
+$kind: http-request
+url: "{{url}}/exercises"
+method: POST
+body:
+  type: json
+  content: |-
+    {
+      "name": "Jalón al pecho en polea",
+      "description": "Tracción vertical enfocada en espalda alta y dorsales.",
+      "muscle_group": "LEGS",
+      "equipment_required": "CABLE",
+      "difficulty_level": "BEGINNER"
+    }
+scripts:
+  - type: afterResponse
+    code: pm.test("Datos inválidos (400)", () => pm.response.to.have.status(400));
+    language: text/javascript
+order: 5000

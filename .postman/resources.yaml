@@ -1,0 +1,15 @@
+# Use this workspace to collaborate
+workspace:
+  id: 8c9523f8-d79c-4145-839c-947217fb5543
+
+# Each entry here maps a local resource to one or more corresponding objects in Postman Cloud
+
+cloudResources:
+  collections:
+    ../postman/collections/gym-Backend-api (corregida): 2c826abd-b554-4531-9945-90bb4e589f1a
+
+# All resources in the `postman/` folder are automatically registered in Local View.
+# Point to additional files outside the `postman/` folder to register them individually. Example:
+#localResources:
+#  collections:
+#    - ../tests/E2E Test Collection/

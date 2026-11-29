@@ -1,0 +1,26 @@
+$kind: collection
+description: |-
+  Colección de pruebas del backend.
+
+  Cómo usarla:
+
+  1. Enciende el servidor (npm run dev). Puerto por defecto: 4000.
+      
+  2. Selecciona 'No Environment' (todas las variables viven en la colección).
+      
+  3. Ejecuta en orden: Health, Registrar entrenador, Registrar cliente, Login entrenador y Login cliente.
+      
+  4. Los tokens se guardan solos en las variables token y token_cli.
+      
+  5. La carpeta 3 solo funciona cuando el backend tenga las rutas GET/PUT/PATCH/DELETE de ejercicios.
+variables:
+  url: http://localhost:4000/api
+  token: ""
+  token_cli: ""
+  exercise_id: ""
+auth:
+  - id: 430d06f3-d213-46a0-8e39-ea9964bc40fc
+    type: bearer
+    name: bearer auth
+    credentials:
+      token: "{{token}}"

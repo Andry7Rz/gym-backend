@@ -1,0 +1,23 @@
+$kind: http-request
+description: "Si ya lo registraste antes, responde 400 porque el correo existe: es lo esperado."
+url: "{{url}}/auth/register"
+method: POST
+body:
+  type: json
+  content: |-
+    {
+      "first_name": "Javier",
+      "last_name": "Huerfano",
+      "email": "entrenador.test@gym.com",
+      "password": "Clave12345",
+      "birth_date": "1995-10-24",
+      "gender": "MALE",
+      "role_code": "TRN"
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("Creado (201) o ya existía (400)", () => pm.expect([201, 400]).to.include(pm.response.code));
+    language: text/javascript
+order: 1000

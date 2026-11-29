@@ -1,0 +1,12 @@
+$kind: http-request
+url: "{{url}}/health"
+method: GET
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("El servidor responde (200)", () => pm.response.to.have.status(200));
+      pm.test("status es OK", () => pm.expect(pm.response.json().status).to.eql("OK"));
+    language: text/javascript
+order: 1000
