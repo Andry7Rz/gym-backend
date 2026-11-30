@@ -1,5 +1,6 @@
 const prisma = require('../config/prisma');
 const { createHistorySchema, clientIdParamSchema } = require('../schemas/history.schema');
+const { canAccessClient } = require('../middlewares/access.helper');
 
 const safeUserSelect = {
   id: true,
@@ -50,6 +51,9 @@ const createHistory = async (req, res) => {
       if (client.role_code !== 'CLI') {
         return res.status(400).json({ error: 'El usuario indicado no tiene rol de cliente (CLI)' });
       }
+      if (!(await canAccessClient(req.user, client_id))) {
+        return res.status(403).json({ error: 'El cliente no está vinculado a este entrenador' });
+      }
       targetClientId = client_id;
       trainerId = req.user.id;
     }
@@ -95,11 +99,11 @@ const getHistoryByClient = async (req, res) => {
 
     const { clientId } = params.data;
 
-    // Anti-IDOR: un cliente solo puede ver su propio historial
-    if (req.user.role_code === 'CLI' && req.user.id !== Number(clientId)) {
+    // Anti-IDOR: CLI solo lo propio; TRN solo clientes vinculados
+    if (!(await canAccessClient(req.user, clientId))) {
       return res
         .status(403)
-        .json({ error: 'Acceso denegado: solo puedes consultar tu propio historial físico' });
+        .json({ error: 'Acceso denegado: no tienes permiso para consultar este historial físico' });
     }
 
     const history = await prisma.client_history.findMany({

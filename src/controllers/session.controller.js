@@ -1,5 +1,6 @@
 const prisma = require('../config/prisma');
 const { createSessionSchema, clientIdParamSchema } = require('../schemas/session.schema');
+const { canAccessClient } = require('../middlewares/access.helper');
 
 // POST /api/sessions
 const createSession = async (req, res) => {
@@ -24,7 +25,7 @@ const createSession = async (req, res) => {
     const session = await prisma.$transaction(async (tx) => {
       const assignment = await tx.routine_assignment.findUnique({
         where: { id: assignment_id },
-        select: { id: true, client_id: true },
+        select: { id: true, client_id: true, routine_id: true, status: true },
       });
 
       if (!assignment) {
@@ -36,6 +37,33 @@ const createSession = async (req, res) => {
       if (assignment.client_id !== req.user.id) {
         const err = new Error('No puedes registrar sesiones para una asignación de otro cliente');
         err.statusCode = 403;
+        throw err;
+      }
+
+      if (assignment.status !== 'ACTIVE') {
+        const err = new Error('La asignación no está ACTIVE');
+        err.statusCode = 409;
+        throw err;
+      }
+
+      const day = await tx.routine_day.findUnique({
+        where: { id: routine_day_id },
+        select: { routine_id: true },
+      });
+      if (!day || day.routine_id !== assignment.routine_id) {
+        const err = new Error('El día indicado no pertenece a la rutina de la asignación');
+        err.statusCode = 400;
+        throw err;
+      }
+
+      const reIds = [...new Set(sets.map((s) => s.routine_exercise_id))];
+      const validEx = await tx.routine_exercise.findMany({
+        where: { id: { in: reIds }, routine_day_id },
+        select: { id: true },
+      });
+      if (validEx.length !== reIds.length) {
+        const err = new Error('Algún routine_exercise_id no pertenece al día indicado');
+        err.statusCode = 400;
         throw err;
       }
 
@@ -106,8 +134,8 @@ const getClientSessions = async (req, res) => {
 
     const { clientId } = paramValidation.data;
 
-    // Anti-IDOR: un cliente solo puede consultar sus propias sesiones
-    if (req.user.role_code === 'CLI' && req.user.id !== clientId) {
+    // Anti-IDOR: CLI solo lo propio; TRN solo clientes vinculados
+    if (!(await canAccessClient(req.user, clientId))) {
       return res.status(403).json({ error: 'Acceso denegado' });
     }
 

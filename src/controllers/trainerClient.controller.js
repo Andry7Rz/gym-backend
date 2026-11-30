@@ -54,7 +54,7 @@ const createTrainerClient = async (req, res) => {
     if (error.code === 'P2002') {
       return res.status(409).json({ error: 'Esta vinculación ya existe' });
     }
-    res.status(500).json({ error: 'Error al crear vinculación', detalle: error.message });
+    res.status(500).json({ error: 'Error al crear vinculación' });
   }
 };
 
@@ -63,7 +63,7 @@ const getMyClients = async (req, res) => {
   try {
     const links = await prisma.trainer_client.findMany({
       where: {
-        trainer_id: req.user.id,
+        ...(req.user.role_code === 'TRN' ? { trainer_id: req.user.id } : {}),
         status: 'ACTIVE',
       },
       include: {
@@ -83,7 +83,7 @@ const getMyClients = async (req, res) => {
 
     res.status(200).json(links);
   } catch (error) {
-    res.status(500).json({ error: 'Error al obtener clientes', detalle: error.message });
+    res.status(500).json({ error: 'Error al obtener clientes' });
   }
 };
 

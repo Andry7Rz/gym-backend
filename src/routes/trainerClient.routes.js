@@ -6,6 +6,6 @@ const { authorizeRoles } = require('../middlewares/role.middleware');
 const router = Router();
 
 router.post('/',          verifyToken, authorizeRoles('TRN', 'ADM'), createTrainerClient);
-router.get('/my-clients', verifyToken, authorizeRoles('TRN'),        getMyClients);
+router.get('/my-clients', verifyToken, authorizeRoles('TRN', 'ADM'), getMyClients);
 
 module.exports = router;

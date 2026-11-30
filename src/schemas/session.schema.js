@@ -2,8 +2,8 @@ const { z } = require('zod');
 
 const setSchema = z.object({
   routine_exercise_id: z.number().int().positive('routine_exercise_id debe ser un entero positivo'),
-  set_number: z.number().int().min(1, 'set_number debe ser >= 1'),
-  reps_performed: z.number().int().min(0, 'reps_performed debe ser >= 0'),
+  set_number: z.number().int().min(1, 'set_number debe ser >= 1').max(32767),
+  reps_performed: z.number().int().min(0, 'reps_performed debe ser >= 0').max(32767),
   weight_kg: z
     .number()
     .nonnegative('weight_kg no puede ser negativo')

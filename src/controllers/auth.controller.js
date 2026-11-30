@@ -63,7 +63,13 @@ const register = async (req, res) => {
       user: newUser,
     });
   } catch (error) {
-    res.status(500).json({ error: 'Error al registrar usuario', detalle: error.message });
+    if (error.code === 'P2002') {
+      return res.status(409).json({ error: 'el correo ya existe' });
+    }
+    if (error.code === 'P2003') {
+      return res.status(400).json({ error: 'Rol inexistente en la tabla role (ADM, TRN, CLI deben estar cargados)' });
+    }
+    res.status(500).json({ error: 'Error al registrar usuario' });
   }
 };
 
@@ -86,6 +92,10 @@ const login = async (req, res) => {
     }
 
     const { email, password } = validation.data;
+
+    if (!process.env.JWT_SECRET) {
+      return res.status(500).json({ error: 'Configuración del servidor incompleta' });
+    }
 
     const user = await prisma.users.findUnique({ where: { email } });
     if (!user || user.profile_status !== 'ACTIVE') {
@@ -120,7 +130,7 @@ const login = async (req, res) => {
       },
     });
   } catch (error) {
-    res.status(500).json({ error: 'Error al iniciar sesión', detalle: error.message });
+    res.status(500).json({ error: 'Error al iniciar sesión' });
   }
 };
 

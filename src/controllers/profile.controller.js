@@ -24,7 +24,7 @@ const createTrainerProfile = async (req, res) => {
     if (error.code === 'P2002') {
       return res.status(409).json({ error: 'Ya tienes un perfil de entrenador' });
     }
-    res.status(500).json({ error: 'Error al crear perfil de entrenador', detalle: error.message });
+    res.status(500).json({ error: 'Error al crear perfil de entrenador' });
   }
 };
 
@@ -51,7 +51,7 @@ const createClientProfile = async (req, res) => {
     if (error.code === 'P2002') {
       return res.status(409).json({ error: 'Ya tienes un perfil de cliente' });
     }
-    res.status(500).json({ error: 'Error al crear perfil de cliente', detalle: error.message });
+    res.status(500).json({ error: 'Error al crear perfil de cliente' });
   }
 };
 
@@ -81,7 +81,7 @@ const getMyProfile = async (req, res) => {
 
     res.status(200).json(user);
   } catch (error) {
-    res.status(500).json({ error: 'Error al obtener perfil', detalle: error.message });
+    res.status(500).json({ error: 'Error al obtener perfil' });
   }
 };
 

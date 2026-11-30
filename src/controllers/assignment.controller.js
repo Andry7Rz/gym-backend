@@ -1,5 +1,6 @@
 const prisma = require('../config/prisma');
 const { createAssignmentSchema, clientIdParamSchema } = require('../schemas/assignment.schema');
+const { canAccessClient } = require('../middlewares/access.helper');
 
 const safeUserSelect = {
   id: true,
@@ -54,6 +55,20 @@ const createAssignment = async (req, res) => {
     if (client.role_code !== 'CLI') {
       return res.status(400).json({ error: 'El usuario indicado no tiene rol de cliente (CLI)' });
     }
+    if (!(await canAccessClient(req.user, client_id))) {
+      return res.status(403).json({ error: 'El cliente no está vinculado a este entrenador' });
+    }
+
+    const alreadyActive = await prisma.routine_assignment.findFirst({
+      where: { client_id, status: 'ACTIVE' },
+      select: { id: true },
+    });
+    if (alreadyActive) {
+      return res.status(409).json({
+        error: 'El cliente ya tiene una asignación ACTIVE',
+        assignment_id: alreadyActive.id,
+      });
+    }
 
     const newAssignment = await prisma.routine_assignment.create({
       data: {
@@ -95,11 +110,11 @@ const getActiveAssignmentByClient = async (req, res) => {
 
     const { clientId } = params.data;
 
-    // Anti-IDOR: un cliente solo puede ver su propia asignación
-    if (req.user.role_code === 'CLI' && req.user.id !== clientId) {
+    // Anti-IDOR: CLI solo lo propio; TRN solo clientes vinculados
+    if (!(await canAccessClient(req.user, clientId))) {
       return res
         .status(403)
-        .json({ error: 'Acceso denegado: solo puedes consultar tu propia asignación activa' });
+        .json({ error: 'Acceso denegado: no tienes permiso para consultar esta asignación' });
     }
 
     const activeAssignment = await prisma.routine_assignment.findFirst({

@@ -9,7 +9,8 @@ const dateOnlySchema = z
   }, 'Fecha inválida')
   .transform((val) => new Date(`${val}T00:00:00.000Z`));
 
-const createHistorySchema = z.object({
+const createHistorySchema = z
+  .object({
   client_id: z.number().int().positive('El ID de cliente debe ser un entero positivo').optional(),
   recorded_date: dateOnlySchema,
   weight_kg: z
@@ -25,8 +26,16 @@ const createHistorySchema = z.object({
     .nullable()
     .optional(),
   client_comment: z.string().trim().nullable().optional(),
-  trainer_comment: z.string().trim().nullable().optional(),
-});
+    trainer_comment: z.string().trim().nullable().optional(),
+  })
+  .refine(
+    (h) =>
+      h.weight_kg != null ||
+      h.body_fat_percentage != null ||
+      !!h.client_comment ||
+      !!h.trainer_comment,
+    { message: 'Debe incluir al menos peso, % de grasa o un comentario', path: ['weight_kg'] }
+  );
 
 const clientIdParamSchema = z.object({
   clientId: z.coerce.number().int().positive('El ID de cliente debe ser un entero positivo'),

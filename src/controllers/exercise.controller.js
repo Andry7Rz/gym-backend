@@ -1,5 +1,18 @@
 const prisma = require('../config/prisma');
-const { createExerciseSchema } = require('../schemas/exercise.schema');
+const { z } = require('zod');
+const { createExerciseSchema, updateExerciseSchema } = require('../schemas/exercise.schema');
+
+const idParamSchema = z.object({ id: z.coerce.number().int().positive('ID inválido') });
+
+// Solo el creador o un ADM puede modificar/eliminar un ejercicio
+const checkOwnership = async (id, user) => {
+  const ex = await prisma.exercise.findUnique({ where: { id }, select: { created_by_id: true } });
+  if (!ex) return { status: 404, error: 'Ejercicio no encontrado' };
+  if (user.role_code !== 'ADM' && ex.created_by_id !== user.id) {
+    return { status: 403, error: 'Solo el creador o un administrador puede modificar este ejercicio' };
+  }
+  return null;
+};
 
 // operacion get
 const getExercises = async (req, res) => {
@@ -44,33 +57,58 @@ const createExercise = async (req, res) => {
 // PUT /api/exercises/:id
 const updateExercise = async (req, res) => {
   try {
-    const { id } = req.params;
+    const params = idParamSchema.safeParse(req.params);
+    if (!params.success) {
+      return res.status(400).json({ error: 'ID inválido', detalles: params.error.issues.map((i) => i.message) });
+    }
+    const validation = updateExerciseSchema.safeParse(req.body);
+    if (!validation.success) {
+      return res.status(400).json({
+        error: 'Datos inválidos',
+        detalles: validation.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
+      });
+    }
+    if (Object.keys(validation.data).length === 0) {
+      return res.status(400).json({ error: 'Debe enviar al menos un campo para actualizar' });
+    }
+    const denied = await checkOwnership(params.data.id, req.user);
+    if (denied) return res.status(denied.status).json({ error: denied.error });
+
     const updated = await prisma.exercise.update({
-      where: { id: Number(id) },
-      data: req.body,
+      where: { id: params.data.id },
+      data: validation.data,
     });
     res.status(200).json({ message: 'Ejercicio actualizado', exercise: updated });
   } catch (error) {
     if (error.code === 'P2025') {
       return res.status(404).json({ error: 'Ejercicio no encontrado' });
     }
-    res.status(500).json({ error: 'Error al actualizar ejercicio', detalle: error.message });
+    res.status(500).json({ error: 'Error al actualizar ejercicio' });
   }
 };
 
 // DELETE /api/exercises/:id
 const deleteExercise = async (req, res) => {
   try {
-    const { id } = req.params;
+    const params = idParamSchema.safeParse(req.params);
+    if (!params.success) {
+      return res.status(400).json({ error: 'ID inválido', detalles: params.error.issues.map((i) => i.message) });
+    }
+    const denied = await checkOwnership(params.data.id, req.user);
+    if (denied) return res.status(denied.status).json({ error: denied.error });
+
     await prisma.exercise.delete({
-      where: { id: Number(id) },
+      where: { id: params.data.id },
     });
     res.status(200).json({ message: 'Ejercicio eliminado correctamente' });
   } catch (error) {
     if (error.code === 'P2025') {
       return res.status(404).json({ error: 'Ejercicio no encontrado' });
     }
-    res.status(500).json({ error: 'Error al eliminar ejercicio', detalle: error.message });
+    if (error.code === 'P2003') {
+      return res.status(409).json({ error: 'No se puede eliminar: el ejercicio está siendo usado en una o más rutinas' });
+    }
+    res.status(500).json({ error: 'Error al eliminar ejercicio' });
   }
 };
 
