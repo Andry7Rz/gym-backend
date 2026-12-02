@@ -11,10 +11,14 @@ const profileRoutes = require('./routes/profile.routes');
 const routineRoutes = require('./routes/routine.routes');
 const sessionRoutes = require('./routes/session.routes');
 const trainerClientRoutes = require('./routes/trainerClient.routes');
+const helmet = require('helmet');
+const morgan = require('morgan');
 
 const app = express();
 
 app.use(cors());
+app.use(helmet());
+app.use(morgan('dev'));
 app.use(express.json());
 
 app.get('/api/health', (req, res) => {
