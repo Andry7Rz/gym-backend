@@ -1,4 +1,5 @@
 const prisma = require('../config/prisma');
+const { invalidateCache } = require('../config/redis');
 const { createAssignmentSchema, clientIdParamSchema } = require('../schemas/assignment.schema');
 const { canAccessClient } = require('../middlewares/access.helper');
 
@@ -82,6 +83,7 @@ const createAssignment = async (req, res) => {
       include: assignmentInclude,
     });
 
+    await invalidateCache('cache:dynamic:*assignments*');
     res.status(201).json({ message: 'Asignación creada', assignment: newAssignment });
   } catch (error) {
     if (error.code === 'P2002') {

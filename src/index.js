@@ -11,14 +11,11 @@ const profileRoutes = require('./routes/profile.routes');
 const routineRoutes = require('./routes/routine.routes');
 const sessionRoutes = require('./routes/session.routes');
 const trainerClientRoutes = require('./routes/trainerClient.routes');
-const helmet = require('helmet');
-const morgan = require('morgan');
+const { connectRedis } = require('./config/redis');
 
 const app = express();
 
 app.use(cors());
-app.use(helmet());
-app.use(morgan('dev'));
 app.use(express.json());
 
 app.get('/api/health', (req, res) => {
@@ -34,6 +31,8 @@ app.use('/api/profiles', profileRoutes);
 app.use('/api/routines', routineRoutes);
 app.use('/api/sessions', sessionRoutes);
 app.use('/api/trainer-client', trainerClientRoutes);
+
+connectRedis();
 
 const PORT = process.env.PORT || 4000;
 app.listen(PORT, () => {

@@ -1,4 +1,5 @@
 const prisma = require('../config/prisma');
+const { invalidateCache } = require('../config/redis');
 const { z } = require('zod');
 const { createExerciseSchema, updateExerciseSchema } = require('../schemas/exercise.schema');
 
@@ -44,6 +45,7 @@ const createExercise = async (req, res) => {
       },
     });
 
+    await invalidateCache('cache:catalog:*exercises*');
     res.status(201).json({
       message: 'Ejercicio creado',
       exercise: newExercise,
@@ -78,6 +80,7 @@ const updateExercise = async (req, res) => {
       where: { id: params.data.id },
       data: validation.data,
     });
+    await invalidateCache('cache:catalog:*exercises*');
     res.status(200).json({ message: 'Ejercicio actualizado', exercise: updated });
   } catch (error) {
     if (error.code === 'P2025') {
@@ -100,6 +103,7 @@ const deleteExercise = async (req, res) => {
     await prisma.exercise.delete({
       where: { id: params.data.id },
     });
+    await invalidateCache('cache:catalog:*exercises*');
     res.status(200).json({ message: 'Ejercicio eliminado correctamente' });
   } catch (error) {
     if (error.code === 'P2025') {

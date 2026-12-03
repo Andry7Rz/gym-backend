@@ -1,4 +1,5 @@
 const prisma = require('../config/prisma');
+const { invalidateCache } = require('../config/redis');
 const { createHistorySchema, clientIdParamSchema } = require('../schemas/history.schema');
 const { canAccessClient } = require('../middlewares/access.helper');
 
@@ -71,6 +72,7 @@ const createHistory = async (req, res) => {
       include: historyInclude,
     });
 
+    await invalidateCache('cache:dynamic:*history*');
     res.status(201).json({ message: 'Registro de historial creado', history: newRecord });
   } catch (error) {
     if (error.code === 'P2002') {

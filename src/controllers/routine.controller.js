@@ -1,4 +1,5 @@
 const prisma = require('../config/prisma');
+const { invalidateCache } = require('../config/redis');
 const { createRoutineSchema, routineIdParamSchema } = require('../schemas/routine.schema');
 
 const routineInclude = {
@@ -73,6 +74,7 @@ const createRoutine = async (req, res) => {
       include: routineInclude,
     });
 
+    await invalidateCache('cache:catalog:*routines*');
     res.status(201).json({ message: 'Rutina creada', routine: newRoutine });
   } catch (error) {
     if (error.code === 'P2002') {
