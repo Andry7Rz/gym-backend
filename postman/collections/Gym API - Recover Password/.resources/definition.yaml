@@ -1,0 +1,9 @@
+$kind: collection
+description: |-
+  Pruebas de POST /api/auth/recover-password y login con la nueva contraseña (texto plano).
+
+  Flujo: 1) Registrar usuario (usa un email real o de Mailtrap/Ethereal), 2) Recover - éxito, 3) copiar la contraseña recibida por correo a la variable new_password, 4) Login con nueva contraseña.
+variables:
+  base_url: http://localhost:4000
+  test_email: recover.test@gym.com
+  new_password: PEGAR_PASSWORD_DEL_CORREO

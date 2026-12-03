@@ -1,0 +1,161 @@
+{
+  "info": {
+    "name": "Gym API - Recover Password",
+    "description": "Pruebas de POST /api/auth/recover-password y login con la nueva contraseña (texto plano).\n\nFlujo: 1) Registrar usuario (usa un email real o de Mailtrap/Ethereal), 2) Recover - éxito, 3) copiar la contraseña recibida por correo a la variable new_password, 4) Login con nueva contraseña.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:4000" },
+    { "key": "test_email", "value": "recover.test@gym.com" },
+    { "key": "new_password", "value": "PEGAR_PASSWORD_DEL_CORREO" }
+  ],
+  "item": [
+    {
+      "name": "0. Registrar usuario de prueba",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{base_url}}/api/auth/register",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"first_name\": \"Recover\",\n  \"last_name\": \"Test\",\n  \"email\": \"{{test_email}}\",\n  \"password\": \"Original123\",\n  \"birth_date\": \"1995-05-20\",\n  \"role_code\": \"CLI\",\n  \"gender\": \"MALE\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('201 creado o 400/409 si ya existe', () => pm.expect([201, 400, 409]).to.include(pm.response.code));"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Recover - éxito (200)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{base_url}}/api/auth/recover-password",
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{test_email}}\"\n}" }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Mensaje de envio', () => pm.expect(pm.response.json().message).to.include('enviada'));",
+              "const body = pm.response.json();",
+              "if (body.dev_new_password) { pm.collectionVariables.set('new_password', body.dev_new_password); }",
+              "pm.test('Guardó new_password (requiere DEV_RETURN_PASSWORD=true en .env)', () => pm.expect(body.dev_new_password).to.be.a('string'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Recover - email vacío (400)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{base_url}}/api/auth/recover-password",
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"\"\n}" }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": { "type": "text/javascript", "exec": ["pm.test('Status 400', () => pm.response.to.have.status(400));"] }
+        }
+      ]
+    },
+    {
+      "name": "3. Recover - formato inválido (400)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{base_url}}/api/auth/recover-password",
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"no-es-un-email\"\n}" }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": { "type": "text/javascript", "exec": ["pm.test('Status 400', () => pm.response.to.have.status(400));"] }
+        }
+      ]
+    },
+    {
+      "name": "4. Recover - sin body email (400)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{base_url}}/api/auth/recover-password",
+        "body": { "mode": "raw", "raw": "{}" }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": { "type": "text/javascript", "exec": ["pm.test('Status 400', () => pm.response.to.have.status(400));"] }
+        }
+      ]
+    },
+    {
+      "name": "5. Recover - email no existe (404)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{base_url}}/api/auth/recover-password",
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"noexiste_zz@gym.com\"\n}" }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 404', () => pm.response.to.have.status(404));",
+              "pm.test('Mensaje', () => pm.expect(pm.response.json().error).to.eql('El email no existe'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Login con nueva contraseña (200)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{base_url}}/api/auth/login",
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{test_email}}\",\n  \"password\": \"{{new_password}}\"\n}" }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Devuelve token', () => pm.expect(pm.response.json()).to.have.property('token'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Login con contraseña vieja (401)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{base_url}}/api/auth/login",
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{test_email}}\",\n  \"password\": \"Original123\"\n}" }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": { "type": "text/javascript", "exec": ["pm.test('Status 401', () => pm.response.to.have.status(401));"] }
+        }
+      ]
+    }
+  ]
+}

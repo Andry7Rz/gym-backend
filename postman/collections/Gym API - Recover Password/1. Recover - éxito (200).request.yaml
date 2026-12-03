@@ -1,0 +1,21 @@
+$kind: http-request
+url: "{{base_url}}/api/auth/recover-password"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: text
+  content: |-
+    {
+      "email": "{{test_email}}"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status 200', () => pm.response.to.have.status(200));
+      pm.test('Mensaje de envio', () => pm.expect(pm.response.json().message).to.include('enviada'));
+      const body = pm.response.json();
+      if (body.dev_new_password) { pm.collectionVariables.set('new_password', body.dev_new_password); }
+      pm.test('Guardó new_password (requiere DEV_RETURN_PASSWORD=true en .env)', () => pm.expect(body.dev_new_password).to.be.a('string'));
+    language: text/javascript
+order: 2000

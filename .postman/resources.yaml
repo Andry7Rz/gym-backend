@@ -7,6 +7,7 @@ workspace:
 cloudResources:
   collections:
     ../postman/collections/gym-Backend-api (corregida): 2c826abd-b554-4531-9945-90bb4e589f1a
+    ../postman/collections/Gym API - Recover Password: 588e4c84-b4d9-49ea-b03c-cf42f852fb56
 
 # All resources in the `postman/` folder are automatically registered in Local View.
 # Point to additional files outside the `postman/` folder to register them individually. Example:

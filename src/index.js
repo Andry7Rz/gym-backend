@@ -8,6 +8,7 @@ const authRoutes = require('./routes/auth.routes');
 const exerciseRoutes = require('./routes/exercise.routes');
 const historyRoutes = require('./routes/history.routes');
 const profileRoutes = require('./routes/profile.routes');
+const recoverPasswordRoutes = require('./routes/recoverPassword.routes');
 const routineRoutes = require('./routes/routine.routes');
 const sessionRoutes = require('./routes/session.routes');
 const trainerClientRoutes = require('./routes/trainerClient.routes');
@@ -28,6 +29,7 @@ app.get('/api/health', (req, res) => {
 app.use('/api/ai', aiRoutes);
 app.use('/api/assignments', assignmentRoutes);
 app.use('/api/auth', authRoutes);
+app.use('/api/auth', recoverPasswordRoutes);
 app.use('/api/exercises', exerciseRoutes);
 app.use('/api/history', historyRoutes);
 app.use('/api/profiles', profileRoutes);
