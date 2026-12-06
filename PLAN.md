@@ -3,6 +3,7 @@
 ## Estado Actual (Completado)
 - `auth` (`/api/auth`): Registro y login con `users` (`role_code`: `ADM`, `TRN`, `CLI`), `bcryptjs` y JWT.
 - `exercise` (`/api/exercises`): CRUD de catálogo de ejercicios.
+- Seguridad y administración (ver Módulos 2C, 2D y 2E): recuperación de contraseña, rate limit y `users` (`/api/users`).
 
 ---
 
@@ -62,3 +63,42 @@ Responsabilidad: Perfiles por rol, vinculación entrenador-cliente y registro di
   - Lógica crítica: Usar `prisma.$transaction` (o escritura anidada) para guardar la cabecera de `workout_session` (`assignment_id`, `routine_day_id`, `client_id: req.user.id`, `session_date`, `perceived_exertion` 1-10, `notes`) junto con el arreglo `sets` en `set_record` (`routine_exercise_id`, `set_number`, `reps_performed`, `weight_kg`, `completed`). Si falla una serie, revierte toda la sesión.
 - **GET `/api/sessions/client/:clientId` (Autenticado):**
   - Lógica: Historial de sesiones del cliente con el detalle de `set_record` y ejercicio realizado. Validar anti-IDOR si `req.user.role_code === 'CLI'`.
+
+
+---
+
+## BLOQUE 2 (extensión): COMPAÑERO (Rama `feat/companero`) — Seguridad y administración
+Módulos adicionales a cargo de Compañero. Sin cambios en `schema.prisma`.
+
+### Módulo 2C: Recuperación de contraseña (`src/*/recoverPassword.*` -> `POST /api/auth/recover-password`)
+- **Público** (limitado por `recoverPasswordLimiter`). Genera una contraseña temporal de 12 caracteres (mayúscula, minúscula, número y símbolo) con `crypto.randomInt`, la guarda **hasheada con `bcryptjs`** y la envía por correo (`src/utils/mailer.js`).
+- Búsqueda de email insensible a mayúsculas. `404` si no existe, `403` si `profile_status !== 'ACTIVE'`.
+- Si el envío SMTP falla: se restauran `password_hash` y `updated_at` y se responde `500`.
+- `mailer.js`: valida `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS`; timeouts de conexión; escapa HTML.
+- `DEV_RETURN_PASSWORD=true` (solo fuera de producción) devuelve `dev_new_password` para pruebas en Postman.
+- `login` (`auth.controller.js`) usa únicamente `bcrypt.compare` (se eliminó la comparación en texto plano).
+
+### Módulo 2D: Rate Limit (`src/config/rateLimit.config.js`, `src/middlewares/rateLimit.middleware.js`)
+- Librería `express-rate-limit`. Respuesta `429`: `{ error, retryAfterSeconds }`, con headers estándar `RateLimit-*`.
+- Aplicación (ventana por defecto 15 min):
+
+| Limitador | Ruta | Máx. por defecto | Variable de entorno |
+|---|---|---|---|
+| `globalLimiter` | `/api` (excepto `/api/health`) | 100 / IP | `RATE_LIMIT_GLOBAL_MAX` |
+| `authLimiter` | `/api/auth/login`, `/api/auth/register` | 10 / IP (éxitos no cuentan) | `RATE_LIMIT_AUTH_MAX` |
+| `recoverPasswordLimiter` | `/api/auth/recover-password` | 5 / IP | `RATE_LIMIT_RECOVER_MAX` |
+| `passwordChangeLimiter` | `PATCH /api/users/me/password` | 5 / usuario | `RATE_LIMIT_PASSWORD_CHANGE_MAX` |
+| `aiLimiter` | `POST /api/ai/consult` | 20 / usuario | `RATE_LIMIT_AI_MAX` |
+
+- Otras variables: `RATE_LIMIT_WINDOW_MINUTES` (ventana) y `TRUST_PROXY` (ej. `1` detrás de un proxy).
+- Almacenamiento en memoria (se reinicia con el servidor).
+
+### Módulo 2E: Usuarios (`src/*/user.*` -> `/api/users`)
+- **Tablas:** `users` (nunca se devuelve `password_hash`).
+- **PATCH `/api/users/me/password` (Autenticado):** `{ current_password, new_password }`. Verifica con `bcrypt.compare` (`401` si es incorrecta); nueva contraseña ≥ 6 caracteres y distinta de la actual.
+- **GET `/api/users` (Solo `ADM`):** lista paginada (`page`, `limit` máx. 100) con filtros `role_code` y `profile_status`.
+- **GET `/api/users/:id` (Solo `ADM`):** detalle con `trainer_profile` / `client_profile`. `404` si no existe.
+- **PATCH `/api/users/:id/status` (Solo `ADM`):** `{ profile_status: 'ACTIVE' | 'INACTIVE' | 'DELETED' }` (borrado lógico). Un `ADM` no puede desactivar su propia cuenta.
+- **PATCH `/api/users/:id/role` (Solo `ADM`):** `{ role_code: 'ADM' | 'TRN' | 'CLI' }`. Única vía para crear administradores (`register` solo permite `TRN`/`CLI`). Un `ADM` no puede cambiar su propio rol.
+- **Limitación conocida:** un token JWT emitido antes de desactivar la cuenta sigue válido hasta su expiración (8 h); no se modificó `auth.middleware.js`.
+- El primer `ADM` debe crearse manualmente en la base de datos.

@@ -102,9 +102,7 @@ const login = async (req, res) => {
       return res.status(401).json({ error: 'Credenciales incorrectas o cuenta inactiva' });
     }
 
-    // Acepta hash bcrypt (registro) o texto plano (recover-password)
-    const isPasswordValid =
-      user.password_hash === password || (await bcrypt.compare(password, user.password_hash));
+    const isPasswordValid = await bcrypt.compare(password, user.password_hash);
     if (!isPasswordValid) {
       return res.status(401).json({ error: 'Credenciales incorrectas' });
     }
