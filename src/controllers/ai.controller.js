@@ -1,5 +1,6 @@
 const prisma = require('../config/prisma');
 const { consultAiSchema } = require('../schemas/ai.schema');
+const { canAccessClient } = require('../middlewares/access.helper');
 
 const safeUserSelect = {
   id: true,
@@ -51,7 +52,85 @@ const buildFallbackResponse = (request_type, prompt) => {
   }
 };
 
-const generateAiResponse = async (request_type, prompt) => {
+// Construye contexto real desde PostgreSQL según request_type
+const buildDbContext = async (request_type, subjectId) => {
+  if (request_type === 'GENERATE_ROUTINE') {
+    const [profile, exercises] = await Promise.all([
+      prisma.client_profile.findUnique({ where: { user_id: subjectId } }),
+      prisma.exercise.findMany({
+        select: { id: true, name: true, muscle_group: true, equipment_required: true },
+        orderBy: { id: 'asc' },
+      }),
+    ]);
+    return [
+      `Perfil del cliente: ${JSON.stringify(profile) || 'sin perfil registrado'}`,
+      `Catálogo real de ejercicios (usa SOLO estos exercise_id): ${JSON.stringify(exercises)}`,
+      'Devuelve ÚNICAMENTE un borrador JSON válido, sin texto adicional, compatible con POST /api/routines: ' +
+        '{"name","description","goal"(HYPERTROPHY|STRENGTH|FAT_LOSS|HEALTH),"difficulty_level"(BEGINNER|INTERMEDIATE|ADVANCED),' +
+        '"estimated_duration_weeks","days":[{"day_name","day_order","exercises":[{"exercise_id","exercise_order","sets","min_reps","max_reps","target_weight_kg","rest_time_seconds"}]}]}',
+    ].join('\n');
+  }
+
+  if (request_type === 'LOAD_RECOMMENDATION') {
+    const sessions = await prisma.workout_session.findMany({
+      where: { client_id: subjectId },
+      orderBy: [{ session_date: 'desc' }, { id: 'desc' }],
+      take: 3,
+      select: {
+        session_date: true,
+        perceived_exertion: true,
+        status: true,
+        set_record: {
+          select: {
+            set_number: true,
+            reps_performed: true,
+            weight_kg: true,
+            completed: true,
+            routine_exercise: { select: { exercise: { select: { name: true } } } },
+          },
+        },
+      },
+    });
+    return `Últimas 3 sesiones del usuario (con series y esfuerzo percibido): ${JSON.stringify(sessions)}`;
+  }
+
+  const assignment = await prisma.routine_assignment.findFirst({
+    where: { client_id: subjectId, status: 'ACTIVE' },
+    orderBy: [{ start_date: 'desc' }, { id: 'desc' }],
+    select: {
+      start_date: true,
+      end_date: true,
+      routine: {
+        select: {
+          name: true,
+          goal: true,
+          difficulty_level: true,
+          routine_day: {
+            orderBy: { day_order: 'asc' },
+            select: {
+              day_name: true,
+              routine_exercise: {
+                orderBy: { exercise_order: 'asc' },
+                select: {
+                  sets: true,
+                  min_reps: true,
+                  max_reps: true,
+                  target_weight_kg: true,
+                  exercise: { select: { name: true } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  return assignment
+    ? `Rutina ACTIVE actual del cliente: ${JSON.stringify(assignment)}`
+    : 'El cliente no tiene una rutina ACTIVE actualmente.';
+};
+
+const generateAiResponse = async (request_type, prompt, dbContext) => {
   const apiKey = process.env.GEMINI_API_KEY;
 
   if (apiKey && apiKey.trim() !== '') {
@@ -64,7 +143,11 @@ const generateAiResponse = async (request_type, prompt) => {
         body: JSON.stringify({
           contents: [
             {
-              parts: [{ text: `${CONTEXT_BY_TYPE[request_type]}\n\nConsulta del usuario: ${prompt}` }],
+              parts: [
+                {
+                  text: `${CONTEXT_BY_TYPE[request_type]}\n\n${dbContext ? `Contexto de la base de datos:\n${dbContext}\n\n` : ''}Consulta del usuario: ${prompt}`,
+                },
+              ],
             },
           ],
         }),
@@ -97,8 +180,25 @@ const consultAi = async (req, res) => {
       });
     }
 
-    const { request_type, prompt_sent } = validation.data;
-    const ai_response = await generateAiResponse(request_type, prompt_sent);
+    const { request_type, prompt_sent, target_client_id } = validation.data;
+
+    // Sujeto del contexto: el propio usuario, o un cliente indicado si consulta un TRN/ADM
+    let subjectId = req.user.id;
+    if (target_client_id && req.user.role_code !== 'CLI') {
+      if (!(await canAccessClient(req.user, target_client_id))) {
+        return res.status(403).json({ error: 'El cliente indicado no está vinculado a este entrenador' });
+      }
+      subjectId = target_client_id;
+    }
+
+    let dbContext = '';
+    try {
+      dbContext = await buildDbContext(request_type, subjectId);
+    } catch (ctxErr) {
+      dbContext = '';
+    }
+
+    const ai_response = await generateAiResponse(request_type, prompt_sent, dbContext);
 
     const newRecord = await prisma.ai_history.create({
       data: {

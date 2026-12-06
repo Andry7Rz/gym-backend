@@ -10,6 +10,7 @@ const consultAiSchema = z.object({
     .string({ error: 'prompt_sent es obligatorio y debe ser texto' })
     .trim()
     .min(5, 'El prompt debe tener al menos 5 caracteres'),
+  target_client_id: z.coerce.number().int().positive().optional(),
 });
 
 module.exports = { consultAiSchema, REQUEST_TYPES };

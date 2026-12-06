@@ -55,31 +55,42 @@ const createAssignment = async (req, res) => {
     if (client.role_code !== 'CLI') {
       return res.status(400).json({ error: 'El usuario indicado no tiene rol de cliente (CLI)' });
     }
-    if (!(await canAccessClient(req.user, client_id))) {
-      return res.status(403).json({ error: 'El cliente no está vinculado a este entrenador' });
+    const relation = await prisma.trainer_client.findUnique({
+      where: { trainer_id_client_id: { trainer_id: req.user.id, client_id } },
+      select: { status: true },
+    });
+    if (!relation || relation.status !== 'ACTIVE') {
+      return res.status(403).json({ error: 'El cliente no tiene una relación ACTIVE con este entrenador' });
     }
 
-    const alreadyActive = await prisma.routine_assignment.findFirst({
-      where: { client_id, status: 'ACTIVE' },
+    const now = new Date();
+    const today = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+    const activeSubscription = await prisma.client_subscription.findFirst({
+      where: { client_id, trainer_id: req.user.id, status: 'ACTIVE', end_date: { gte: today } },
       select: { id: true },
     });
-    if (alreadyActive) {
-      return res.status(409).json({
-        error: 'El cliente ya tiene una asignación ACTIVE',
-        assignment_id: alreadyActive.id,
+    if (!activeSubscription) {
+      return res.status(403).json({
+        error: 'El cliente no tiene una mensualidad ACTIVE vigente; registra o renueva su suscripción antes de asignar una rutina',
       });
     }
 
-    const newAssignment = await prisma.routine_assignment.create({
-      data: {
-        routine_id,
-        client_id,
-        trainer_id: req.user.id,
-        start_date,
-        end_date,
-        status: 'ACTIVE',
-      },
-      include: assignmentInclude,
+    const newAssignment = await prisma.$transaction(async (tx) => {
+      await tx.routine_assignment.updateMany({
+        where: { client_id, status: 'ACTIVE' },
+        data: { status: 'COMPLETED' },
+      });
+      return tx.routine_assignment.create({
+        data: {
+          routine_id,
+          client_id,
+          trainer_id: req.user.id,
+          start_date,
+          end_date,
+          status: 'ACTIVE',
+        },
+        include: assignmentInclude,
+      });
     });
 
     res.status(201).json({ message: 'Asignación creada', assignment: newAssignment });

@@ -1,7 +1,7 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const prisma = require('../config/prisma');
-const { registerSchema, loginSchema } = require('../schemas/auth.schema');
+const { registerSchema, loginSchema, changePasswordSchema } = require('../schemas/auth.schema');
 
 // registro del usuario 
 
@@ -98,8 +98,8 @@ const login = async (req, res) => {
     }
 
     const user = await prisma.users.findUnique({ where: { email } });
-    if (!user || user.profile_status !== 'ACTIVE') {
-      return res.status(401).json({ error: 'Credenciales incorrectas o cuenta inactiva' });
+    if (!user) {
+      return res.status(401).json({ error: 'Credenciales incorrectas' });
     }
 
     // Acepta hash bcrypt (registro) o texto plano (recover-password)
@@ -107,6 +107,10 @@ const login = async (req, res) => {
       user.password_hash === password || (await bcrypt.compare(password, user.password_hash));
     if (!isPasswordValid) {
       return res.status(401).json({ error: 'Credenciales incorrectas' });
+    }
+
+    if (user.profile_status !== 'ACTIVE') {
+      return res.status(403).json({ error: 'Cuenta inactiva o eliminada' });
     }
 
     await prisma.users.update({
@@ -136,4 +140,42 @@ const login = async (req, res) => {
   }
 };
 
-module.exports = { register, login };
+// PATCH /api/auth/change-password (autenticado)
+const changePassword = async (req, res) => {
+  try {
+    const validation = changePasswordSchema.safeParse(req.body);
+    if (!validation.success) {
+      return res.status(400).json({
+        error: 'Datos no validos',
+        detalles: validation.error.issues.map((e) => `${e.path.join('.')}: ${e.message}`),
+      });
+    }
+
+    const { current_password, new_password } = validation.data;
+
+    const user = await prisma.users.findUnique({ where: { id: req.user.id } });
+    if (!user) {
+      return res.status(404).json({ error: 'Usuario no encontrado' });
+    }
+
+    const isValid = await bcrypt.compare(current_password, user.password_hash);
+    if (!isValid) {
+      return res.status(401).json({ error: 'La contraseña actual es incorrecta' });
+    }
+
+    const password_hash = await bcrypt.hash(new_password, 10);
+    await prisma.users.update({
+      where: { id: user.id },
+      data: { password_hash, updated_at: new Date() },
+    });
+
+    res.status(200).json({ message: 'Contraseña actualizada correctamente' });
+  } catch (error) {
+    if (error.code === 'P2025') {
+      return res.status(404).json({ error: 'Usuario no encontrado' });
+    }
+    res.status(500).json({ error: 'Error al cambiar la contraseña' });
+  }
+};
+
+module.exports = { register, login, changePassword };

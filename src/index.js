@@ -3,6 +3,7 @@ const cors = require('cors');
 require('dotenv').config();
 
 const aiRoutes = require('./routes/ai.routes');
+const analyticsRoutes = require('./routes/analytics.routes');
 const assignmentRoutes = require('./routes/assignment.routes');
 const authRoutes = require('./routes/auth.routes');
 const exerciseRoutes = require('./routes/exercise.routes');
@@ -11,6 +12,7 @@ const profileRoutes = require('./routes/profile.routes');
 const recoverPasswordRoutes = require('./routes/recoverPassword.routes');
 const routineRoutes = require('./routes/routine.routes');
 const sessionRoutes = require('./routes/session.routes');
+const subscriptionRoutes = require('./routes/subscription.routes');
 const trainerClientRoutes = require('./routes/trainerClient.routes');
 const helmet = require('helmet');
 const morgan = require('morgan');
@@ -27,6 +29,7 @@ app.get('/api/health', (req, res) => {
 });
 
 app.use('/api/ai', aiRoutes);
+app.use('/api/analytics', analyticsRoutes);
 app.use('/api/assignments', assignmentRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/auth', recoverPasswordRoutes);
@@ -35,6 +38,7 @@ app.use('/api/history', historyRoutes);
 app.use('/api/profiles', profileRoutes);
 app.use('/api/routines', routineRoutes);
 app.use('/api/sessions', sessionRoutes);
+app.use('/api/subscriptions', subscriptionRoutes);
 app.use('/api/trainer-client', trainerClientRoutes);
 
 const PORT = process.env.PORT || 4000;

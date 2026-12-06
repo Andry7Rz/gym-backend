@@ -8,4 +8,16 @@ const createTrainerClientSchema = z.object({
   client_id:  z.coerce.number().int().positive('client_id es requerido'),
 });
 
-module.exports = { createTrainerClientSchema };
+const requestTrainerSchema = z.object({
+  invite_code: z.string().trim().toUpperCase().min(1, 'invite_code es requerido').max(12),
+});
+
+const clientIdParamSchema = z.object({
+  clientId: z.coerce.number().int().positive('clientId inválido'),
+});
+
+const updateStatusSchema = z.object({
+  status: z.enum(['ACTIVE', 'REJECTED'], { message: 'status debe ser ACTIVE o REJECTED' }),
+});
+
+module.exports = { createTrainerClientSchema, requestTrainerSchema, clientIdParamSchema, updateStatusSchema };

@@ -154,35 +154,38 @@ model trainer_profile {
   years_experience Int?                 @db.SmallInt
   phone            String?              @db.VarChar(20)
   status           enum_trainer_status? @default(AVAILABLE)
+  invite_code      String?              @unique @db.VarChar(12)
   users            users                @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 }
 
 model users {
-  id                                                      Int                  @id @default(autoincrement())
-  role_code                                               String               @db.VarChar(4)
-  first_name                                              String               @db.VarChar(50)
-  last_name                                               String               @db.VarChar(50)
-  email                                                   String               @unique @db.VarChar(40)
-  password_hash                                           String               @db.VarChar(255)
-  gender                                                  enum_gender?
-  birth_date                                              DateTime             @db.Date
-  profile_status                                          enum_profile_status? @default(ACTIVE)
-  created_at                                              DateTime?            @default(now()) @db.Timestamp(6)
-  updated_at                                              DateTime?            @default(now()) @db.Timestamp(6)
-  last_login                                              DateTime?            @db.Timestamp(6)
-  ai_history                                              ai_history[]
-  client_history_client_history_client_idTousers          client_history[]     @relation("client_history_client_idTousers")
-  client_history_client_history_trainer_idTousers         client_history[]     @relation("client_history_trainer_idTousers")
-  client_profile                                          client_profile?
-  exercise                                                exercise[]
-  routine                                                 routine[]
-  routine_assignment_routine_assignment_client_idTousers  routine_assignment[] @relation("routine_assignment_client_idTousers")
-  routine_assignment_routine_assignment_trainer_idTousers routine_assignment[] @relation("routine_assignment_trainer_idTousers")
-  trainer_client_trainer_client_client_idTousers          trainer_client[]     @relation("trainer_client_client_idTousers")
-  trainer_client_trainer_client_trainer_idTousers         trainer_client[]     @relation("trainer_client_trainer_idTousers")
-  trainer_profile                                         trainer_profile?
-  role                                                    role                 @relation(fields: [role_code], references: [code], onUpdate: NoAction)
-  workout_session                                         workout_session[]
+  id                                                        Int                   @id @default(autoincrement())
+  role_code                                                 String                @db.VarChar(4)
+  first_name                                                String                @db.VarChar(50)
+  last_name                                                 String                @db.VarChar(50)
+  email                                                     String                @unique @db.VarChar(40)
+  password_hash                                             String                @db.VarChar(255)
+  gender                                                    enum_gender?
+  birth_date                                                DateTime              @db.Date
+  profile_status                                            enum_profile_status?  @default(ACTIVE)
+  created_at                                                DateTime?             @default(now()) @db.Timestamp(6)
+  updated_at                                                DateTime?             @default(now()) @db.Timestamp(6)
+  last_login                                                DateTime?             @db.Timestamp(6)
+  ai_history                                                ai_history[]
+  client_history_client_history_client_idTousers            client_history[]      @relation("client_history_client_idTousers")
+  client_history_client_history_trainer_idTousers           client_history[]      @relation("client_history_trainer_idTousers")
+  client_profile                                            client_profile?
+  client_subscription_client_subscription_client_idTousers  client_subscription[] @relation("client_subscription_client_idTousers")
+  client_subscription_client_subscription_trainer_idTousers client_subscription[] @relation("client_subscription_trainer_idTousers")
+  exercise                                                  exercise[]
+  routine                                                   routine[]
+  routine_assignment_routine_assignment_client_idTousers    routine_assignment[]  @relation("routine_assignment_client_idTousers")
+  routine_assignment_routine_assignment_trainer_idTousers   routine_assignment[]  @relation("routine_assignment_trainer_idTousers")
+  trainer_client_trainer_client_client_idTousers            trainer_client[]      @relation("trainer_client_client_idTousers")
+  trainer_client_trainer_client_trainer_idTousers           trainer_client[]      @relation("trainer_client_trainer_idTousers")
+  trainer_profile                                           trainer_profile?
+  role                                                      role                  @relation(fields: [role_code], references: [code], onUpdate: NoAction)
+  workout_session                                           workout_session[]
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -201,6 +204,21 @@ model workout_session {
   routine_assignment routine_assignment   @relation(fields: [assignment_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   users              users                @relation(fields: [client_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   routine_day        routine_day          @relation(fields: [routine_day_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model client_subscription {
+  id                                          Int                       @id @default(autoincrement())
+  trainer_id                                  Int
+  client_id                                   Int
+  start_date                                  DateTime                  @db.Date
+  end_date                                    DateTime                  @db.Date
+  amount                                      Decimal                   @db.Decimal(8, 2)
+  status                                      enum_subscription_status? @default(ACTIVE)
+  payment_notes                               String?
+  created_at                                  DateTime?                 @default(now()) @db.Timestamp(6)
+  users_client_subscription_client_idTousers  users                     @relation("client_subscription_client_idTousers", fields: [client_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users_client_subscription_trainer_idTousers users                     @relation("client_subscription_trainer_idTousers", fields: [trainer_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 }
 
 enum enum_assignment_status {
@@ -261,6 +279,8 @@ enum enum_profile_status {
 enum enum_relationship_status {
   ACTIVE
   INACTIVE
+  PENDING
+  REJECTED
 }
 
 enum enum_request_type {
@@ -286,4 +306,10 @@ enum enum_specialty {
 enum enum_trainer_status {
   AVAILABLE
   BUSY
+}
+
+enum enum_subscription_status {
+  ACTIVE
+  EXPIRED
+  CANCELLED
 }

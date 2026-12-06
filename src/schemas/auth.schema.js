@@ -24,4 +24,14 @@ const loginSchema = z.object({
   password: z.string().min(1, 'La contraseña es requerida'),
 });
 
-module.exports = { registerSchema, loginSchema };
+const changePasswordSchema = z
+  .object({
+    current_password: z.string().min(1, 'La contraseña actual es requerida'),
+    new_password: z.string().min(8, 'La nueva contraseña debe tener al menos 8 caracteres'),
+  })
+  .refine((d) => d.new_password !== d.current_password, {
+    message: 'La nueva contraseña debe ser distinta a la actual',
+    path: ['new_password'],
+  });
+
+module.exports = { registerSchema, loginSchema, changePasswordSchema };
