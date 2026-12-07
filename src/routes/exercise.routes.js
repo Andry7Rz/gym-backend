@@ -3,11 +3,13 @@ const { getExercises, createExercise, updateExercise, deleteExercise } = require
 const { verifyToken } = require('../middlewares/auth.middleware');
 const { authorizeRoles } = require('../middlewares/role.middleware');
 
+const { cacheMiddleware, invalidateCacheMiddleware } = require('../middlewares/cache.middleware');
+
 const router = Router();
 
-router.get('/', verifyToken, getExercises);
-router.post('/', verifyToken, authorizeRoles('ADM', 'TRN'), createExercise);
-router.put('/:id', verifyToken, authorizeRoles('ADM', 'TRN'), updateExercise);
-router.delete('/:id', verifyToken, authorizeRoles('ADM', 'TRN'), deleteExercise);
+router.get('/', verifyToken, cacheMiddleware({ prefix: 'exercises', ttlSeconds: 900, scope: 'global' }), getExercises);
+router.post('/', verifyToken, authorizeRoles('ADM', 'TRN'), invalidateCacheMiddleware('exercises'), createExercise);
+router.put('/:id', verifyToken, authorizeRoles('ADM', 'TRN'), invalidateCacheMiddleware('exercises'), updateExercise);
+router.delete('/:id', verifyToken, authorizeRoles('ADM', 'TRN'), invalidateCacheMiddleware('exercises'), deleteExercise);
 
 module.exports = router;

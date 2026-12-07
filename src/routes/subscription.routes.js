@@ -7,10 +7,12 @@ const {
 const { verifyToken } = require('../middlewares/auth.middleware');
 const { authorizeRoles } = require('../middlewares/role.middleware');
 
+const { cacheMiddleware, invalidateCacheMiddleware } = require('../middlewares/cache.middleware');
+
 const router = Router();
 
-router.post('/',                 verifyToken, authorizeRoles('TRN', 'ADM'), createSubscription);
-router.get('/trainer/summary',   verifyToken, authorizeRoles('TRN'), getTrainerSummary);
-router.get('/me',                verifyToken, authorizeRoles('CLI'), getMySubscription);
+router.post('/',                 verifyToken, authorizeRoles('TRN', 'ADM'), invalidateCacheMiddleware('subscriptions'), createSubscription);
+router.get('/trainer/summary',   verifyToken, authorizeRoles('TRN'), cacheMiddleware({ prefix: 'subscriptions', ttlSeconds: 60, scope: 'user' }), getTrainerSummary);
+router.get('/me',                verifyToken, authorizeRoles('CLI'), cacheMiddleware({ prefix: 'subscriptions', ttlSeconds: 60, scope: 'user' }), getMySubscription);
 
 module.exports = router;
