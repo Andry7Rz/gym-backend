@@ -47,10 +47,16 @@ model exercise {
   id                 Int                @id @default(autoincrement())
   created_by_id      Int?
   name               String             @db.VarChar(100)
-  description        String?
+  description        String?            @db.Text
   muscle_group       enum_muscle_group
   equipment_required enum_equipment
   difficulty_level   enum_level
+  instructions       String?            @db.Text
+  primary_muscle     String?            @db.VarChar(100)
+  equipment          String?            @db.VarChar(100)
+  movement_pattern   String?            @db.VarChar(50)
+  purpose            String?            @db.VarChar(150)
+  video_url          String?            @db.VarChar(500)
   users              users?             @relation(fields: [created_by_id], references: [id], onUpdate: NoAction)
   routine_exercise   routine_exercise[]
 }

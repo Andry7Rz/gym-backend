@@ -26,6 +26,21 @@ const getExercises = async (req, res) => {
   }
 };
 
+// GET /api/exercises/:id
+const getExerciseById = async (req, res) => {
+  try {
+    const params = idParamSchema.safeParse(req.params);
+    if (!params.success) {
+      return res.status(400).json({ error: 'ID inválido', detalles: params.error.issues.map((i) => i.message) });
+    }
+    const exercise = await prisma.exercise.findUnique({ where: { id: params.data.id } });
+    if (!exercise) return res.status(404).json({ error: 'Ejercicio no encontrado' });
+    res.status(200).json(exercise);
+  } catch (error) {
+    res.status(500).json({ error: 'Error al obtener ejercicio' });
+  }
+};
+
 // POST para ejerciciosssssss
 const createExercise = async (req, res) => {
   try {
@@ -112,4 +127,4 @@ const deleteExercise = async (req, res) => {
   }
 };
 
-module.exports = { getExercises, createExercise, updateExercise, deleteExercise };
+module.exports = { getExercises, getExerciseById, createExercise, updateExercise, deleteExercise };
