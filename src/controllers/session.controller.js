@@ -17,10 +17,17 @@ const createSession = async (req, res) => {
       assignment_id,
       routine_day_id,
       session_date,
+      start_time,
+      end_time,
+      status,
       perceived_exertion,
       notes,
       sets,
     } = validation.data;
+
+    const resolvedSessionDate = session_date
+      ? new Date(session_date)
+      : new Date((start_time || new Date().toISOString()).slice(0, 10));
 
     const session = await prisma.$transaction(async (tx) => {
       const assignment = await tx.routine_assignment.findUnique({
@@ -72,7 +79,10 @@ const createSession = async (req, res) => {
           assignment_id,
           routine_day_id,
           client_id: req.user.id,
-          session_date: new Date(session_date),
+          session_date: resolvedSessionDate,
+          start_time: start_time ? new Date(start_time) : undefined,
+          end_time: end_time ? new Date(end_time) : undefined,
+          status: status || 'COMPLETED',
           perceived_exertion,
           notes,
         },
