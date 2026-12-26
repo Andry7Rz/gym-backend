@@ -1,51 +1,142 @@
 const { z } = require('zod');
 
-const smallInt = z.number().int().min(1).max(32767);
+const smallInt = z.coerce.number().int().min(1).max(32767);
+
+const stripAccents = (str) =>
+  str.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+const normalizeGoal = (val) => {
+  if (typeof val !== 'string') return val;
+  const upper = val.trim().toUpperCase();
+  if (['HYPERTROPHY', 'STRENGTH', 'FAT_LOSS', 'HEALTH'].includes(upper)) return upper;
+
+  const clean = stripAccents(val);
+  if (clean.includes('hipertrof') || clean.includes('volumen') || clean.includes('masa') || clean.includes('muscul')) {
+    return 'HYPERTROPHY';
+  }
+  if (clean.includes('fuerza') || clean.includes('potencia') || clean.includes('power')) {
+    return 'STRENGTH';
+  }
+  if (
+    clean.includes('grasa') ||
+    clean.includes('perdid') ||
+    clean.includes('peso') ||
+    clean.includes('definici') ||
+    clean.includes('adelgaz') ||
+    clean.includes('quema')
+  ) {
+    return 'FAT_LOSS';
+  }
+  if (
+    clean.includes('salud') ||
+    clean.includes('resisten') ||
+    clean.includes('cardio') ||
+    clean.includes('acondicion') ||
+    clean.includes('mantenim') ||
+    clean.includes('general') ||
+    clean.includes('movilidad')
+  ) {
+    return 'HEALTH';
+  }
+  return val;
+};
+
+const normalizeDifficulty = (val) => {
+  if (val == null || val === '') return 'INTERMEDIATE';
+  if (typeof val !== 'string') return val;
+  const upper = val.trim().toUpperCase();
+  if (['BEGINNER', 'INTERMEDIATE', 'ADVANCED'].includes(upper)) return upper;
+
+  const clean = stripAccents(val);
+  if (clean.includes('principi') || clean.includes('basic') || clean.includes('novat')) return 'BEGINNER';
+  if (clean.includes('intermedi') || clean.includes('medio')) return 'INTERMEDIATE';
+  if (clean.includes('avanzad') || clean.includes('expert')) return 'ADVANCED';
+  return val;
+};
+
+const goalSchema = z.preprocess(
+  normalizeGoal,
+  z.enum(['HYPERTROPHY', 'STRENGTH', 'FAT_LOSS', 'HEALTH'], {
+    error: 'goal debe ser HYPERTROPHY, STRENGTH, FAT_LOSS o HEALTH (o su equivalente en español)',
+  })
+);
+
+const difficultySchema = z
+  .preprocess(normalizeDifficulty, z.enum(['BEGINNER', 'INTERMEDIATE', 'ADVANCED']))
+  .default('INTERMEDIATE');
 
 const routineExerciseSchema = z
   .object({
-    exercise_id: z.number().int().positive(),
-    exercise_order: smallInt,
+    id: z.coerce.number().int().positive().optional(),
+    exercise_id: z.coerce.number().int().positive(),
+    order_index: z.coerce.number().int().min(0).max(32767).optional(),
+    exercise_order: z.coerce.number().int().min(1).max(32767).optional(),
     sets: smallInt,
+    reps: z.union([z.string().trim().min(1).max(30), z.number().int().positive()]).nullable().optional(),
+    reps_range: z.union([z.string().trim().min(1).max(30), z.number().int().positive()]).nullable().optional(),
     min_reps: smallInt.nullable().optional(),
     max_reps: smallInt.nullable().optional(),
-    target_weight_kg: z.number().min(0).max(999.99).nullable().optional(),
-    rest_time_seconds: z.number().int().min(0).max(32767).nullable().optional(),
+    target_weight_kg: z.coerce.number().min(0).max(999.99).nullable().optional(),
+    rest_seconds: z.coerce.number().int().min(0).max(32767).nullable().optional(),
+    rest_time_seconds: z.coerce.number().int().min(0).max(32767).nullable().optional(),
+    target_rpe: z
+      .preprocess(
+        (v) => (v == null || v === '' ? null : Math.round(Number(v))),
+        z.number().int().min(1).max(10).nullable()
+      )
+      .optional(),
+    notes: z.string().trim().max(255).nullable().optional(),
   })
   .refine(
     (ex) => ex.min_reps == null || ex.max_reps == null || ex.max_reps >= ex.min_reps,
     { message: 'max_reps debe ser mayor o igual a min_reps', path: ['max_reps'] }
   );
 
-const hasDuplicates = (arr) => new Set(arr).size !== arr.length;
-
 const routineDaySchema = z
   .object({
-    day_name: z.string().trim().min(2).max(100),
-    day_order: smallInt,
+    id: z.coerce.number().int().positive().optional(),
+    name: z.string().trim().min(2).max(100).optional(),
+    day_name: z.string().trim().min(2).max(100).optional(),
+    day_number: smallInt.optional(),
+    day_order: smallInt.optional(),
+    day_of_week: z.coerce.number().int().min(1).max(7).nullable().optional(),
     exercises: z.array(routineExerciseSchema).min(1, 'Cada día debe tener al menos 1 ejercicio'),
   })
-  .refine((day) => !hasDuplicates(day.exercises.map((e) => e.exercise_order)), {
-    message: 'exercise_order duplicado dentro del día',
-    path: ['exercises'],
+  .refine((day) => Boolean(day.name || day.day_name), {
+    message: 'Cada día debe incluir name (o day_name) con al menos 2 caracteres',
+    path: ['name'],
   });
 
-const createRoutineSchema = z
+const createRoutineSchema = z.object({
+  name: z.string().trim().min(3, 'El nombre debe tener al menos 3 caracteres').max(100),
+  description: z.string().trim().nullable().optional(),
+  goal: goalSchema,
+  difficulty_level: difficultySchema,
+  estimated_duration_weeks: smallInt.nullable().optional(),
+  origin: z.enum(['TRAINER', 'AI', 'CLIENT']).optional(),
+  activate: z.boolean().optional().default(false),
+  days: z.array(routineDaySchema).min(1, 'La rutina debe tener al menos 1 día'),
+});
+
+const updateRoutineSchema = createRoutineSchema;
+
+const cloneRoutineBodySchema = z
   .object({
-    name: z.string().trim().min(3, 'El nombre debe tener al menos 3 caracteres').max(100),
-    description: z.string().trim().nullable().optional(),
-    goal: z.enum(['HYPERTROPHY', 'STRENGTH', 'FAT_LOSS', 'HEALTH']),
-    difficulty_level: z.enum(['BEGINNER', 'INTERMEDIATE', 'ADVANCED']),
-    estimated_duration_weeks: smallInt.nullable().optional(),
-    days: z.array(routineDaySchema).min(1, 'La rutina debe tener al menos 1 día'),
+    name: z.string().trim().min(3).max(100).optional(),
+    activate: z.boolean().optional().default(false),
   })
-  .refine((r) => !hasDuplicates(r.days.map((d) => d.day_order)), {
-    message: 'day_order duplicado en la rutina',
-    path: ['days'],
-  });
+  .optional()
+  .default({ activate: false });
 
 const routineIdParamSchema = z.object({
   id: z.coerce.number().int().positive('El ID de rutina debe ser un entero positivo'),
 });
 
-module.exports = { createRoutineSchema, routineIdParamSchema };
+module.exports = {
+  createRoutineSchema,
+  updateRoutineSchema,
+  cloneRoutineBodySchema,
+  routineIdParamSchema,
+  normalizeGoal,
+  normalizeDifficulty,
+};

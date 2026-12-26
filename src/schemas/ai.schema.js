@@ -13,4 +13,20 @@ const consultAiSchema = z.object({
   target_client_id: z.coerce.number().int().positive().optional(),
 });
 
-module.exports = { consultAiSchema, REQUEST_TYPES };
+const generateRoutineAiSchema = z.object({
+  days_of_week: z
+    .array(z.coerce.number().int().min(1).max(7))
+    .min(1, 'Debes seleccionar al menos 1 día de la semana (1-7)')
+    .max(7, 'No puedes seleccionar más de 7 días'),
+  session_duration_minutes: z.coerce
+    .number()
+    .int()
+    .min(15, 'La duración mínima de sesión es 15 minutos')
+    .max(240, 'La duración máxima de sesión es 240 minutos'),
+  goal: z.string().trim().min(2, 'goal es obligatorio').max(100),
+  equipment: z.string().trim().min(2, 'equipment es obligatorio').max(150),
+  focus_area: z.string().trim().max(150).nullable().optional(),
+  notes: z.string().trim().max(500).nullable().optional(),
+});
+
+module.exports = { consultAiSchema, generateRoutineAiSchema, REQUEST_TYPES };

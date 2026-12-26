@@ -11,6 +11,6 @@ const { cacheMiddleware, invalidateCacheMiddleware } = require('../middlewares/c
 const router = Router();
 
 router.get('/client/:clientId/active', verifyToken, cacheMiddleware({ prefix: 'assignments', ttlSeconds: 180, scope: 'param' }), getActiveAssignmentByClient);
-router.post('/', verifyToken, authorizeRoles('ADM', 'TRN'), invalidateCacheMiddleware(['assignments', 'analytics']), createAssignment);
+router.post('/', verifyToken, authorizeRoles('ADM', 'TRN'), invalidateCacheMiddleware(['assignments', 'routines', 'analytics']), createAssignment);
 
 module.exports = router;

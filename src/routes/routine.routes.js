@@ -1,14 +1,28 @@
 const { Router } = require('express');
-const { createRoutine, getRoutines, getRoutineById } = require('../controllers/routine.controller');
+const {
+  createRoutine,
+  getMyRoutines,
+  activateRoutine,
+  updateRoutine,
+  deleteRoutine,
+  cloneRoutine,
+  getRoutines,
+  getRoutineById,
+} = require('../controllers/routine.controller');
 const { verifyToken } = require('../middlewares/auth.middleware');
 const { authorizeRoles } = require('../middlewares/role.middleware');
-
 const { cacheMiddleware, invalidateCacheMiddleware } = require('../middlewares/cache.middleware');
 
 const router = Router();
 
+router.get('/my-routines', verifyToken, authorizeRoles('CLI'), getMyRoutines);
 router.get('/', verifyToken, cacheMiddleware({ prefix: 'routines', ttlSeconds: 300, scope: 'global' }), getRoutines);
 router.get('/:id', verifyToken, cacheMiddleware({ prefix: 'routines', ttlSeconds: 300, scope: 'global' }), getRoutineById);
-router.post('/', verifyToken, authorizeRoles('ADM', 'TRN'), invalidateCacheMiddleware(['routines', 'assignments']), createRoutine);
+
+router.post('/', verifyToken, authorizeRoles('ADM', 'TRN', 'CLI'), invalidateCacheMiddleware(['routines', 'assignments']), createRoutine);
+router.put('/:id', verifyToken, authorizeRoles('ADM', 'TRN', 'CLI'), invalidateCacheMiddleware(['routines', 'assignments']), updateRoutine);
+router.delete('/:id', verifyToken, authorizeRoles('ADM', 'TRN', 'CLI'), invalidateCacheMiddleware(['routines', 'assignments']), deleteRoutine);
+router.patch('/:id/activate', verifyToken, authorizeRoles('CLI'), invalidateCacheMiddleware(['routines', 'assignments']), activateRoutine);
+router.post('/:id/clone', verifyToken, authorizeRoles('CLI', 'TRN', 'ADM'), invalidateCacheMiddleware(['routines', 'assignments']), cloneRoutine);
 
 module.exports = router;

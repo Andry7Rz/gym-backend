@@ -16,7 +16,7 @@ const assignmentInclude = {
   routine: {
     include: {
       routine_day: {
-        orderBy: { day_order: 'asc' },
+        orderBy: [{ day_of_week: 'asc' }, { day_order: 'asc' }],
         include: {
           routine_exercise: {
             orderBy: { exercise_order: 'asc' },

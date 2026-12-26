@@ -72,13 +72,16 @@ model role {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model routine {
   id                       Int                  @id @default(autoincrement())
-  trainer_id               Int
+  trainer_id               Int?
+  created_by_user_id       Int?
+  origin                   String               @default("TRAINER") @db.VarChar(20)
   name                     String               @db.VarChar(100)
   description              String?
   goal                     enum_goal
-  difficulty_level         enum_level
+  difficulty_level         enum_level           @default(INTERMEDIATE)
   estimated_duration_weeks Int?                 @db.SmallInt
-  users                    users                @relation(fields: [trainer_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users                    users?               @relation("routine_trainer_idTousers", fields: [trainer_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  created_by               users?               @relation("routine_created_by_user_idTousers", fields: [created_by_user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   routine_assignment       routine_assignment[]
   routine_day              routine_day[]
 }
@@ -88,13 +91,13 @@ model routine_assignment {
   id                                         Int                     @id @default(autoincrement())
   routine_id                                 Int
   client_id                                  Int
-  trainer_id                                 Int
+  trainer_id                                 Int?
   start_date                                 DateTime                @db.Date
   end_date                                   DateTime                @db.Date
   status                                     enum_assignment_status? @default(ACTIVE)
   users_routine_assignment_client_idTousers  users                   @relation("routine_assignment_client_idTousers", fields: [client_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   routine                                    routine                 @relation(fields: [routine_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  users_routine_assignment_trainer_idTousers users                   @relation("routine_assignment_trainer_idTousers", fields: [trainer_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users_routine_assignment_trainer_idTousers users?                  @relation("routine_assignment_trainer_idTousers", fields: [trainer_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   workout_session                            workout_session[]
 }
 
@@ -104,6 +107,7 @@ model routine_day {
   routine_id       Int
   day_name         String             @db.VarChar(100)
   day_order        Int                @db.SmallInt
+  day_of_week      Int?
   routine          routine            @relation(fields: [routine_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   routine_exercise routine_exercise[]
   workout_session  workout_session[]
@@ -118,8 +122,12 @@ model routine_exercise {
   sets              Int          @db.SmallInt
   min_reps          Int?         @db.SmallInt
   max_reps          Int?         @db.SmallInt
+  reps_range        String?      @db.VarChar(30)
   target_weight_kg  Decimal?     @db.Decimal(5, 2)
   rest_time_seconds Int?         @db.SmallInt
+  rest_seconds      Int?         @default(90)
+  target_rpe        Int?
+  notes             String?      @db.VarChar(255)
   exercise          exercise     @relation(fields: [exercise_id], references: [id], onUpdate: NoAction)
   routine_day       routine_day  @relation(fields: [routine_day_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   set_record        set_record[]
@@ -185,7 +193,8 @@ model users {
   client_subscription_client_subscription_client_idTousers  client_subscription[] @relation("client_subscription_client_idTousers")
   client_subscription_client_subscription_trainer_idTousers client_subscription[] @relation("client_subscription_trainer_idTousers")
   exercise                                                  exercise[]
-  routine                                                   routine[]
+  routine                                                   routine[]             @relation("routine_trainer_idTousers")
+  routine_created                                           routine[]             @relation("routine_created_by_user_idTousers")
   routine_assignment_routine_assignment_client_idTousers    routine_assignment[]  @relation("routine_assignment_client_idTousers")
   routine_assignment_routine_assignment_trainer_idTousers   routine_assignment[]  @relation("routine_assignment_trainer_idTousers")
   trainer_client_trainer_client_client_idTousers            trainer_client[]      @relation("trainer_client_client_idTousers")
