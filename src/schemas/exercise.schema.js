@@ -1,6 +1,8 @@
 const { z } = require('zod');
 
-const createExerciseSchema = z.object({
+const levelEnum = z.enum(['BEGINNER', 'INTERMEDIATE', 'ADVANCED']);
+
+const baseExerciseSchema = z.object({
   name: z.string().min(3, 'El nombre debe tener al menos 3 caracteres').max(100),
   description: z.string().nullish(),
   instructions: z.string().nullish(),
@@ -22,9 +24,15 @@ const createExerciseSchema = z.object({
     'SUSPENSION_TRAINER',
     'KETTLEBELL',
   ]),
-  difficulty_level: z.enum(['BEGINNER', 'INTERMEDIATE', 'ADVANCED']),
+  difficulty_level: levelEnum.optional(),
+  difficulty: levelEnum.optional(),
 });
 
-const updateExerciseSchema = createExerciseSchema.partial();
+const createExerciseSchema = baseExerciseSchema.refine(
+  (data) => Boolean(data.difficulty_level || data.difficulty),
+  { message: 'Debe especificar difficulty_level o difficulty', path: ['difficulty'] }
+);
+
+const updateExerciseSchema = baseExerciseSchema.partial();
 
 module.exports = { createExerciseSchema, updateExerciseSchema };

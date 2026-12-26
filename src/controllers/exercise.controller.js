@@ -4,6 +4,21 @@ const { createExerciseSchema, updateExerciseSchema } = require('../schemas/exerc
 
 const idParamSchema = z.object({ id: z.coerce.number().int().positive('ID inválido') });
 
+const formatExercise = (ex) => ({
+  ...ex,
+  difficulty: ex.difficulty ?? ex.difficulty_level,
+});
+
+const syncDifficultyFields = (data) => {
+  const resolved = data.difficulty ?? data.difficulty_level;
+  if (!resolved) return data;
+  return {
+    ...data,
+    difficulty: resolved,
+    difficulty_level: resolved,
+  };
+};
+
 // Solo el creador o un ADM puede modificar/eliminar un ejercicio
 const checkOwnership = async (id, user) => {
   const ex = await prisma.exercise.findUnique({ where: { id }, select: { created_by_id: true } });
@@ -20,7 +35,7 @@ const getExercises = async (req, res) => {
     const exercises = await prisma.exercise.findMany({
       orderBy: { id: 'asc' },
     });
-    res.status(200).json(exercises);
+    res.status(200).json(exercises.map(formatExercise));
   } catch (error) {
     res.status(500).json({ error: 'Error al obtener ejercicios' });
   }
@@ -35,7 +50,7 @@ const getExerciseById = async (req, res) => {
     }
     const exercise = await prisma.exercise.findUnique({ where: { id: params.data.id } });
     if (!exercise) return res.status(404).json({ error: 'Ejercicio no encontrado' });
-    res.status(200).json(exercise);
+    res.status(200).json(formatExercise(exercise));
   } catch (error) {
     res.status(500).json({ error: 'Error al obtener ejercicio' });
   }
@@ -54,14 +69,14 @@ const createExercise = async (req, res) => {
 
     const newExercise = await prisma.exercise.create({
       data: {
-        ...validation.data,
+        ...syncDifficultyFields(validation.data),
         created_by_id: req.user.id,
       },
     });
 
     res.status(201).json({
       message: 'Ejercicio creado',
-      exercise: newExercise,
+      exercise: formatExercise(newExercise),
     });
   } catch (error) {
     res.status(500).json({ error: 'Error al crear ejercicio' });
@@ -91,9 +106,9 @@ const updateExercise = async (req, res) => {
 
     const updated = await prisma.exercise.update({
       where: { id: params.data.id },
-      data: validation.data,
+      data: syncDifficultyFields(validation.data),
     });
-    res.status(200).json({ message: 'Ejercicio actualizado', exercise: updated });
+    res.status(200).json({ message: 'Ejercicio actualizado', exercise: formatExercise(updated) });
   } catch (error) {
     if (error.code === 'P2025') {
       return res.status(404).json({ error: 'Ejercicio no encontrado' });

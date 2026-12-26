@@ -51,6 +51,7 @@ model exercise {
   muscle_group       enum_muscle_group
   equipment_required enum_equipment
   difficulty_level   enum_level
+  difficulty         enum_level?
   instructions       String?            @db.Text
   primary_muscle     String?            @db.VarChar(100)
   equipment          String?            @db.VarChar(100)

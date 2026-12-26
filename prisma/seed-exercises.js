@@ -30,12 +30,18 @@ async function main() {
   let created = 0;
   let updated = 0;
   for (const item of items) {
+    const resolvedDifficulty = item.difficulty ?? item.difficulty_level;
+    const data = {
+      ...item,
+      difficulty: resolvedDifficulty,
+      difficulty_level: resolvedDifficulty,
+    };
     const existing = await prisma.exercise.findFirst({ where: { name: item.name }, select: { id: true } });
     if (existing) {
-      await prisma.exercise.update({ where: { id: existing.id }, data: item });
+      await prisma.exercise.update({ where: { id: existing.id }, data });
       updated++;
     } else {
-      await prisma.exercise.create({ data: item });
+      await prisma.exercise.create({ data });
       created++;
     }
   }
