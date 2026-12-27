@@ -153,7 +153,13 @@ const getClientSessions = async (req, res) => {
       where: { client_id: clientId },
       orderBy: [{ session_date: 'desc' }, { id: 'desc' }],
       include: {
-        routine_day: true,
+        routine_day: {
+          include: {
+            routine: {
+              select: { id: true, name: true, goal: true, origin: true },
+            },
+          },
+        },
         set_record: {
           orderBy: [{ routine_exercise_id: 'asc' }, { set_number: 'asc' }],
           include: {
@@ -165,7 +171,41 @@ const getClientSessions = async (req, res) => {
       },
     });
 
-    res.status(200).json(sessions);
+    const enrichedSessions = sessions.map((session) => {
+      let totalVolume = 0;
+      let completedSetsCount = 0;
+
+      for (const s of session.set_record) {
+        if (s.completed === false) continue;
+        completedSetsCount += 1;
+        if (s.weight_kg !== null && s.weight_kg !== undefined) {
+          const w = Number(s.weight_kg);
+          if (Number.isFinite(w)) {
+            totalVolume += w * (Number(s.reps_performed) || 0);
+          }
+        }
+      }
+
+      let durationMinutes = null;
+      if (session.start_time && session.end_time) {
+        const diffMs = new Date(session.end_time).getTime() - new Date(session.start_time).getTime();
+        if (Number.isFinite(diffMs) && diffMs >= 0) {
+          durationMinutes = Math.round(diffMs / 60000);
+        }
+      }
+
+      return {
+        ...session,
+        routine_name: session.routine_day?.routine?.name ?? null,
+        day_name: session.routine_day?.day_name ?? null,
+        total_volume_kg: Math.round(totalVolume * 100) / 100,
+        duration_minutes: durationMinutes,
+        completed_sets_count: completedSetsCount,
+        total_sets_count: session.set_record.length,
+      };
+    });
+
+    res.status(200).json(enrichedSessions);
   } catch (error) {
     res.status(500).json({ error: 'Error al obtener sesiones' });
   }
