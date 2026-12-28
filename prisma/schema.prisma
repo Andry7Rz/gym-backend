@@ -154,6 +154,7 @@ model trainer_client {
   client_id                              Int
   status                                 enum_relationship_status? @default(ACTIVE)
   assigned_at                            DateTime?                 @default(now()) @db.Timestamp(6)
+  trainer_notes                          String?                   @db.Text
   users_trainer_client_client_idTousers  users                     @relation("trainer_client_client_idTousers", fields: [client_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   users_trainer_client_trainer_idTousers users                     @relation("trainer_client_trainer_idTousers", fields: [trainer_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
@@ -209,20 +210,22 @@ model users {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model workout_session {
-  id                 Int                  @id @default(autoincrement())
-  assignment_id      Int
-  routine_day_id     Int
-  client_id          Int
-  session_date       DateTime             @db.Date
-  start_time         DateTime?            @db.Timestamp(6)
-  end_time           DateTime?            @db.Timestamp(6)
-  perceived_exertion Int?                 @db.SmallInt
-  status             enum_session_status? @default(COMPLETED)
-  notes              String?
-  set_record         set_record[]
-  routine_assignment routine_assignment   @relation(fields: [assignment_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  users              users                @relation(fields: [client_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  routine_day        routine_day          @relation(fields: [routine_day_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  id                  Int                  @id @default(autoincrement())
+  assignment_id       Int
+  routine_day_id      Int
+  client_id           Int
+  session_date        DateTime             @db.Date
+  start_time          DateTime?            @db.Timestamp(6)
+  end_time            DateTime?            @db.Timestamp(6)
+  perceived_exertion  Int?                 @db.SmallInt
+  status              enum_session_status? @default(COMPLETED)
+  notes               String?
+  trainer_reviewed_at DateTime?
+  trainer_feedback    String?              @db.Text
+  set_record          set_record[]
+  routine_assignment  routine_assignment   @relation(fields: [assignment_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users               users                @relation(fields: [client_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  routine_day         routine_day          @relation(fields: [routine_day_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.

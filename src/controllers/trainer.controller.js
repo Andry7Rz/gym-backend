@@ -3,6 +3,8 @@ const {
   listTrainersQuerySchema,
   trainerIdParamSchema,
   myClientsQuerySchema,
+  clientIdParamSchema,
+  updateClientNotesSchema,
 } = require('../schemas/trainer.schema');
 
 const mapRelationshipStatus = (status) => {
@@ -384,6 +386,14 @@ const getMyClientsOverview = async (req, res) => {
                 },
               },
             },
+            workout_session: {
+              where: { status: 'COMPLETED' },
+              orderBy: [{ session_date: 'desc' }, { id: 'desc' }],
+              take: 1,
+              select: {
+                session_date: true,
+              },
+            },
           },
         },
       },
@@ -394,6 +404,7 @@ const getMyClientsOverview = async (req, res) => {
         const client = link.users_trainer_client_client_idTousers;
         const activeAssignment =
           client.routine_assignment_routine_assignment_client_idTousers?.[0] || null;
+        const latestSession = client.workout_session?.[0] || null;
 
         return {
           client_id: client.id,
@@ -406,6 +417,8 @@ const getMyClientsOverview = async (req, res) => {
           goal: client.client_profile?.primary_goal ?? null,
           fitness_level: client.client_profile?.experience_level ?? null,
           assigned_at: link.assigned_at,
+          trainer_notes: link.trainer_notes ?? null,
+          last_session_date: latestSession?.session_date ?? null,
           has_active_routine: Boolean(activeAssignment),
           active_routine: activeAssignment
             ? {
@@ -430,10 +443,336 @@ const getMyClientsOverview = async (req, res) => {
   }
 };
 
+// GET /api/trainers/me/activity  (solo TRN)
+const getMyActivity = async (req, res) => {
+  try {
+    const trainerId = req.user.id;
+
+    const activeLinks = await prisma.trainer_client.findMany({
+      where: {
+        trainer_id: trainerId,
+        status: 'ACTIVE',
+      },
+      include: {
+        users_trainer_client_client_idTousers: {
+          select: {
+            id: true,
+            first_name: true,
+            last_name: true,
+            avatar_id: true,
+            routine_assignment_routine_assignment_client_idTousers: {
+              where: {
+                trainer_id: trainerId,
+                status: 'ACTIVE',
+              },
+              take: 1,
+              select: { id: true },
+            },
+            workout_session: {
+              where: { status: 'COMPLETED' },
+              orderBy: [{ session_date: 'desc' }, { id: 'desc' }],
+              take: 1,
+              select: {
+                id: true,
+                session_date: true,
+                perceived_exertion: true,
+                routine_day: {
+                  select: { day_name: true },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (activeLinks.length === 0) {
+      return res.status(200).json({
+        summary: {
+          pending_reviews_count: 0,
+          active_clients_count: 0,
+          inactive_clients_count: 0,
+          high_rpe_count: 0,
+          clients_without_routine_count: 0,
+        },
+        alerts: [],
+        recent_sessions: [],
+      });
+    }
+
+    const activeClientIds = activeLinks.map((l) => l.client_id);
+
+    const [recentSessionsRaw, pendingReviewsCount] = await Promise.all([
+      prisma.workout_session.findMany({
+        where: {
+          client_id: { in: activeClientIds },
+          status: 'COMPLETED',
+        },
+        orderBy: [{ session_date: 'desc' }, { id: 'desc' }],
+        take: 20,
+        include: {
+          users: {
+            select: {
+              id: true,
+              first_name: true,
+              last_name: true,
+              avatar_id: true,
+            },
+          },
+          routine_day: {
+            include: {
+              routine: {
+                select: {
+                  id: true,
+                  name: true,
+                },
+              },
+            },
+          },
+          set_record: {
+            orderBy: [{ routine_exercise_id: 'asc' }, { set_number: 'asc' }],
+            include: {
+              routine_exercise: {
+                select: {
+                  id: true,
+                  exercise_id: true,
+                  exercise: {
+                    select: {
+                      id: true,
+                      name: true,
+                      muscle_group: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      }),
+      prisma.workout_session.count({
+        where: {
+          client_id: { in: activeClientIds },
+          status: 'COMPLETED',
+          trainer_reviewed_at: null,
+        },
+      }),
+    ]);
+
+    const MS_PER_DAY = 24 * 60 * 60 * 1000;
+    const now = new Date();
+    const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+
+    const diffDaysFromToday = (dateValue) => {
+      if (!dateValue) return null;
+      const d = new Date(dateValue);
+      if (Number.isNaN(d.getTime())) return null;
+      const targetUtc = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+      return Math.max(0, Math.floor((todayUtc - targetUtc) / MS_PER_DAY));
+    };
+
+    const inactiveAlerts = [];
+    const highRpeAlerts = [];
+    const noRoutineAlerts = [];
+
+    for (const link of activeLinks) {
+      const client = link.users_trainer_client_client_idTousers;
+      const fullName = `${client.first_name} ${client.last_name}`.trim();
+      const avatarId = client.avatar_id ?? null;
+      const hasActiveRoutine =
+        (client.routine_assignment_routine_assignment_client_idTousers?.length ?? 0) > 0;
+      const lastSession = client.workout_session?.[0] ?? null;
+      const daysSinceLast = lastSession ? diffDaysFromToday(lastSession.session_date) : null;
+
+      if (!lastSession) {
+        inactiveAlerts.push({
+          client_id: client.id,
+          full_name: fullName,
+          avatar_id: avatarId,
+          reason: 'INACTIVE',
+          detail: 'Aún no ha registrado entrenamientos',
+        });
+      } else if (daysSinceLast !== null && daysSinceLast >= 5) {
+        inactiveAlerts.push({
+          client_id: client.id,
+          full_name: fullName,
+          avatar_id: avatarId,
+          reason: 'INACTIVE',
+          detail: `Lleva ${daysSinceLast} días sin entrenar`,
+        });
+      }
+
+      if (
+        lastSession &&
+        lastSession.perceived_exertion !== null &&
+        lastSession.perceived_exertion >= 9 &&
+        (daysSinceLast === null || daysSinceLast <= 14)
+      ) {
+        const dayLabel = lastSession.routine_day?.day_name || 'su última sesión';
+        highRpeAlerts.push({
+          client_id: client.id,
+          full_name: fullName,
+          avatar_id: avatarId,
+          reason: 'HIGH_RPE',
+          detail: `RPE ${lastSession.perceived_exertion}/10 en ${dayLabel}`,
+        });
+      }
+
+      if (!hasActiveRoutine) {
+        noRoutineAlerts.push({
+          client_id: client.id,
+          full_name: fullName,
+          avatar_id: avatarId,
+          reason: 'NO_ROUTINE',
+          detail: 'Sin rutina activa asignada',
+        });
+      }
+    }
+
+    const recentSessions = recentSessionsRaw.map((session) => {
+      let totalVolume = 0;
+      let completedSetsCount = 0;
+
+      for (const s of session.set_record) {
+        if (s.completed === false) continue;
+        completedSetsCount += 1;
+        if (s.weight_kg !== null && s.weight_kg !== undefined) {
+          const w = Number(s.weight_kg);
+          if (Number.isFinite(w)) {
+            totalVolume += w * (Number(s.reps_performed) || 0);
+          }
+        }
+      }
+
+      let durationMinutes = null;
+      if (session.start_time && session.end_time) {
+        const diffMs =
+          new Date(session.end_time).getTime() - new Date(session.start_time).getTime();
+        if (Number.isFinite(diffMs) && diffMs >= 0) {
+          durationMinutes = Math.round(diffMs / 60000);
+        }
+      }
+
+      return {
+        id: session.id,
+        client: {
+          id: session.users.id,
+          full_name: `${session.users.first_name} ${session.users.last_name}`.trim(),
+          avatar_id: session.users.avatar_id ?? null,
+        },
+        routine_name: session.routine_day?.routine?.name ?? null,
+        day_name: session.routine_day?.day_name ?? null,
+        session_date: session.session_date,
+        duration_minutes: durationMinutes,
+        total_volume_kg: Math.round(totalVolume * 100) / 100,
+        completed_sets_count: completedSetsCount,
+        perceived_exertion: session.perceived_exertion ?? null,
+        notes: session.notes ?? null,
+        trainer_reviewed_at: session.trainer_reviewed_at ?? null,
+        trainer_feedback: session.trainer_feedback ?? null,
+        set_record: session.set_record.map((s) => ({
+          id: s.id,
+          routine_exercise_id: s.routine_exercise_id,
+          set_number: s.set_number,
+          reps_performed: s.reps_performed,
+          weight_kg:
+            s.weight_kg !== null && s.weight_kg !== undefined ? Number(s.weight_kg) : null,
+          completed: s.completed !== false,
+          routine_exercise: s.routine_exercise
+            ? {
+                id: s.routine_exercise.id,
+                exercise_id: s.routine_exercise.exercise_id,
+                exercise: s.routine_exercise.exercise
+                  ? {
+                      id: s.routine_exercise.exercise.id,
+                      name: s.routine_exercise.exercise.name,
+                      muscle_group: s.routine_exercise.exercise.muscle_group,
+                    }
+                  : null,
+              }
+            : null,
+        })),
+      };
+    });
+
+    res.status(200).json({
+      summary: {
+        pending_reviews_count: pendingReviewsCount,
+        active_clients_count: activeLinks.length,
+        inactive_clients_count: inactiveAlerts.length,
+        high_rpe_count: highRpeAlerts.length,
+        clients_without_routine_count: noRoutineAlerts.length,
+      },
+      alerts: [...highRpeAlerts, ...inactiveAlerts, ...noRoutineAlerts],
+      recent_sessions: recentSessions,
+    });
+  } catch (error) {
+    res.status(500).json({ error: 'Error al obtener la actividad del entrenador' });
+  }
+};
+
+// PATCH /api/trainers/me/clients/:clientId/notes  (solo TRN)
+const updateClientNotes = async (req, res) => {
+  try {
+    const params = clientIdParamSchema.safeParse(req.params);
+    if (!params.success) {
+      return res.status(400).json({
+        error: 'ID de cliente inválido',
+        detalles: params.error.issues.map((i) => i.message),
+      });
+    }
+
+    const body = updateClientNotesSchema.safeParse(req.body ?? {});
+    if (!body.success) {
+      return res.status(400).json({
+        error: 'Datos inválidos',
+        detalles: body.error.issues.map((i) => i.message),
+      });
+    }
+
+    const trainer_id = req.user.id;
+    const client_id = params.data.clientId;
+
+    const existing = await prisma.trainer_client.findUnique({
+      where: { trainer_id_client_id: { trainer_id, client_id } },
+      select: { status: true },
+    });
+
+    if (!existing || !['ACTIVE', 'PENDING'].includes(existing.status)) {
+      return res.status(404).json({
+        error: 'No existe una relación ACTIVE o PENDING con este alumno',
+      });
+    }
+
+    const updated = await prisma.trainer_client.update({
+      where: { trainer_id_client_id: { trainer_id, client_id } },
+      data: { trainer_notes: body.data.trainer_notes },
+      select: {
+        trainer_id: true,
+        client_id: true,
+        status: true,
+        trainer_notes: true,
+      },
+    });
+
+    res.status(200).json({
+      message: 'Notas del alumno actualizadas',
+      client_id: updated.client_id,
+      trainer_notes: updated.trainer_notes,
+    });
+  } catch (error) {
+    if (error.code === 'P2025') {
+      return res.status(404).json({ error: 'Relación con el alumno no encontrada' });
+    }
+    res.status(500).json({ error: 'Error al guardar las notas del alumno' });
+  }
+};
+
 module.exports = {
   listTrainers,
   getTrainerPublicProfile,
   requestTrainerById,
   unlinkFromTrainer,
   getMyClientsOverview,
+  getMyActivity,
+  updateClientNotes,
 };

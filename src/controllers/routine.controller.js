@@ -909,26 +909,53 @@ const cloneRoutine = async (req, res) => {
 // GET /api/routines (TRN ve sus rutinas creadas; ADM ve todas)
 const getRoutines = async (req, res) => {
   try {
-    const where =
-      req.user.role_code === 'TRN'
-        ? {
-            OR: [
-              { trainer_id: req.user.id },
-              { created_by_user_id: req.user.id },
-            ],
-          }
-        : {};
+    const isTrainer = req.user.role_code === 'TRN';
+    const where = isTrainer
+      ? {
+          OR: [
+            { trainer_id: req.user.id },
+            { created_by_user_id: req.user.id },
+          ],
+        }
+      : {};
+
+    const include = isTrainer
+      ? {
+          ...routineInclude,
+          _count: {
+            select: {
+              routine_assignment: {
+                where: {
+                  status: 'ACTIVE',
+                  users_routine_assignment_client_idTousers: {
+                    trainer_client_trainer_client_client_idTousers: {
+                      some: {
+                        trainer_id: req.user.id,
+                        status: 'ACTIVE',
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        }
+      : routineInclude;
 
     const routines = await prisma.routine.findMany({
       where,
       orderBy: { id: 'desc' },
-      include: routineInclude,
+      include,
     });
 
     const formatted = routines.map((routine) => {
       const mobile = formatRoutineForMobile(routine);
+      const { _count, ...routineData } = routine;
       return {
-        ...routine,
+        ...routineData,
+        ...(isTrainer
+          ? { assigned_clients_count: _count?.routine_assignment ?? 0 }
+          : {}),
         trainer: mobile.trainer,
         days: mobile.days,
       };

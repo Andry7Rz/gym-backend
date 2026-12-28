@@ -1,5 +1,10 @@
 const prisma = require('../config/prisma');
-const { createSessionSchema, clientIdParamSchema } = require('../schemas/session.schema');
+const {
+  createSessionSchema,
+  clientIdParamSchema,
+  sessionIdParamSchema,
+  reviewSessionSchema,
+} = require('../schemas/session.schema');
 const { canAccessClient } = require('../middlewares/access.helper');
 
 // POST /api/sessions
@@ -211,4 +216,121 @@ const getClientSessions = async (req, res) => {
   }
 };
 
-module.exports = { createSession, getClientSessions };
+// PATCH /api/sessions/:sessionId/review  (solo TRN)
+const reviewSession = async (req, res) => {
+  try {
+    const paramValidation = sessionIdParamSchema.safeParse(req.params);
+    if (!paramValidation.success) {
+      return res.status(400).json({
+        error: 'ID de sesión inválido',
+        detalles: paramValidation.error.issues.map((i) => i.message),
+      });
+    }
+
+    const bodyValidation = reviewSessionSchema.safeParse(req.body ?? {});
+    if (!bodyValidation.success) {
+      return res.status(400).json({
+        error: 'Datos inválidos',
+        detalles: bodyValidation.error.issues.map((i) => i.message),
+      });
+    }
+
+    const { sessionId } = paramValidation.data;
+    const { feedback, send_to_chat } = bodyValidation.data;
+
+    const existingSession = await prisma.workout_session.findUnique({
+      where: { id: sessionId },
+      include: {
+        routine_day: {
+          select: {
+            day_name: true,
+            routine: { select: { name: true } },
+          },
+        },
+      },
+    });
+
+    if (!existingSession) {
+      return res.status(404).json({ error: 'Sesión no encontrada' });
+    }
+
+    const relation = await prisma.trainer_client.findUnique({
+      where: {
+        trainer_id_client_id: {
+          trainer_id: req.user.id,
+          client_id: existingSession.client_id,
+        },
+      },
+      select: { status: true },
+    });
+
+    if (!relation || relation.status !== 'ACTIVE') {
+      return res.status(403).json({
+        error: 'Acceso denegado: el cliente no tiene una relación ACTIVE contigo',
+      });
+    }
+
+    const hasFeedbackText = typeof feedback === 'string' && feedback.length > 0;
+    const shouldSendToChat = hasFeedbackText && send_to_chat !== false;
+    const nextFeedback =
+      req.body && Object.prototype.hasOwnProperty.call(req.body, 'feedback')
+        ? feedback ?? null
+        : existingSession.trainer_feedback ?? null;
+
+    const result = await prisma.$transaction(async (tx) => {
+      const updatedSession = await tx.workout_session.update({
+        where: { id: sessionId },
+        data: {
+          trainer_reviewed_at: new Date(),
+          trainer_feedback: nextFeedback,
+        },
+        select: {
+          id: true,
+          client_id: true,
+          routine_day_id: true,
+          session_date: true,
+          status: true,
+          perceived_exertion: true,
+          notes: true,
+          trainer_reviewed_at: true,
+          trainer_feedback: true,
+        },
+      });
+
+      let chatMessage = null;
+      if (shouldSendToChat) {
+        const dayLabel = existingSession.routine_day?.day_name || 'Sesión';
+        chatMessage = await tx.direct_message.create({
+          data: {
+            sender_id: req.user.id,
+            receiver_id: existingSession.client_id,
+            content: `[Revisión · ${dayLabel}] ${feedback}`,
+          },
+          select: {
+            id: true,
+            sender_id: true,
+            receiver_id: true,
+            content: true,
+            is_read: true,
+            created_at: true,
+          },
+        });
+      }
+
+      return { updatedSession, chatMessage };
+    });
+
+    res.status(200).json({
+      message: 'Sesión revisada',
+      session: result.updatedSession,
+      chat_message: result.chatMessage,
+    });
+  } catch (error) {
+    if (error.code === 'P2025') {
+      return res.status(404).json({ error: 'Sesión no encontrada' });
+    }
+    res.status(500).json({ error: 'Error al registrar la revisión de la sesión' });
+  }
+};
+
+module.exports = { createSession, getClientSessions, reviewSession };

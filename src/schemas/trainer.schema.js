@@ -42,8 +42,26 @@ const myClientsQuerySchema = z.object({
     }),
 });
 
+const clientIdParamSchema = z.object({
+  clientId: z.coerce.number().int().positive('clientId inválido'),
+});
+
+const updateClientNotesSchema = z.object({
+  trainer_notes: z
+    .string()
+    .max(1000, 'trainer_notes no puede superar los 1000 caracteres')
+    .nullable()
+    .transform((v) => {
+      if (v === null) return null;
+      const trimmed = v.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    }),
+});
+
 module.exports = {
   listTrainersQuerySchema,
   trainerIdParamSchema,
   myClientsQuerySchema,
+  clientIdParamSchema,
+  updateClientNotesSchema,
 };

@@ -54,4 +54,24 @@ const clientIdParamSchema = z.object({
   clientId: z.coerce.number().int().positive('clientId debe ser un entero positivo'),
 });
 
-module.exports = { createSessionSchema, clientIdParamSchema };
+const sessionIdParamSchema = z.object({
+  sessionId: z.coerce.number().int().positive('sessionId debe ser un entero positivo'),
+});
+
+const reviewSessionSchema = z.object({
+  feedback: z
+    .string()
+    .trim()
+    .max(1000, 'feedback no puede superar los 1000 caracteres')
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
+  send_to_chat: z.boolean().optional(),
+});
+
+module.exports = {
+  createSessionSchema,
+  clientIdParamSchema,
+  sessionIdParamSchema,
+  reviewSessionSchema,
+};
