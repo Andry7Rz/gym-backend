@@ -1,17 +1,52 @@
 const { z } = require('zod');
 
 const REQUEST_TYPES = ['GENERATE_ROUTINE', 'LOAD_RECOMMENDATION', 'GENERAL_INQUIRY'];
+const CHAT_CATEGORIES = ['ROUTINE', 'TECHNIQUE', 'NUTRITION', 'GENERAL'];
 
-const consultAiSchema = z.object({
-  request_type: z.enum(REQUEST_TYPES, {
-    error: `request_type debe ser uno de: ${REQUEST_TYPES.join(', ')}`,
-  }),
-  prompt_sent: z
-    .string({ error: 'prompt_sent es obligatorio y debe ser texto' })
-    .trim()
-    .min(5, 'El prompt debe tener al menos 5 caracteres'),
-  target_client_id: z.coerce.number().int().positive().optional(),
-});
+const optionalText = z.string().trim().max(2000, 'El mensaje no puede superar 2000 caracteres').optional();
+
+const consultAiSchema = z
+  .object({
+    request_type: z
+      .enum(REQUEST_TYPES, {
+        error: `request_type debe ser uno de: ${REQUEST_TYPES.join(', ')}`,
+      })
+      .optional(),
+    prompt_sent: optionalText,
+    prompt: optionalText,
+    message: optionalText,
+    category: z
+      .string()
+      .trim()
+      .transform((val) => val.toUpperCase())
+      .refine((val) => CHAT_CATEGORIES.includes(val), {
+        message: `category debe ser uno de: ${CHAT_CATEGORIES.join(', ')}`,
+      })
+      .optional(),
+    target_client_id: z.coerce.number().int().positive().optional(),
+  })
+  .superRefine((data, ctx) => {
+    const resolvedPrompt = data.prompt_sent || data.prompt || data.message || '';
+    if (resolvedPrompt.length < 2) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['prompt'],
+        message: 'Debes enviar prompt, message o prompt_sent con al menos 2 caracteres',
+      });
+    }
+  })
+  .transform((data) => {
+    const resolvedPrompt = (data.prompt_sent || data.prompt || data.message).trim();
+    const resolvedCategory = data.category || 'GENERAL';
+    const resolvedRequestType = data.request_type || 'GENERAL_INQUIRY';
+
+    return {
+      request_type: resolvedRequestType,
+      prompt_sent: resolvedPrompt,
+      category: resolvedCategory,
+      target_client_id: data.target_client_id,
+    };
+  });
 
 const generateRoutineAiSchema = z.object({
   days_of_week: z
@@ -29,4 +64,9 @@ const generateRoutineAiSchema = z.object({
   notes: z.string().trim().max(500).nullable().optional(),
 });
 
-module.exports = { consultAiSchema, generateRoutineAiSchema, REQUEST_TYPES };
+module.exports = {
+  consultAiSchema,
+  generateRoutineAiSchema,
+  REQUEST_TYPES,
+  CHAT_CATEGORIES,
+};

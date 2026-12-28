@@ -31,8 +31,22 @@ const CONTEXT_BY_TYPE = {
   LOAD_RECOMMENDATION:
     'Actúa como entrenador experto en progresión de cargas. Recomienda pesos, repeticiones y progresión usando RPE/RIR y sobrecarga progresiva.',
   GENERAL_INQUIRY:
-    'Actúa como asistente técnico de entrenamiento físico. Responde de forma clara, segura y concisa.',
+    'Actúa como entrenador personal y asistente de gimnasio cercano y experto.',
 };
+
+const CATEGORY_GUIDANCE = {
+  ROUTINE: 'Enfócate en planificación, distribución de días, volumen y ajustes de rutina.',
+  TECHNIQUE: 'Enfócate en técnica de ejecución, postura, rango de movimiento y prevención de lesiones.',
+  NUTRITION: 'Enfócate en orientación práctica de alimentación deportiva, proteína, hidratación y recuperación (sin prescribir dietas médicas).',
+  GENERAL: 'Responde de forma práctica sobre entrenamiento, hábitos y progreso físico.',
+};
+
+const CHAT_STYLE_RULES = [
+  'Responde siempre en español natural, directo, cercano y útil.',
+  'Formato apto para burbujas de chat móvil: evita markdown crudo excesivo (no uses tablas, no uses encabezados con #, no uses bloques de código ni abuses de asteriscos **).',
+  'Usa párrafos breves y, si necesitas enumerar puntos, usa guiones simples (-) o números cortos.',
+  'Aprovecha el contexto real del usuario cuando aporte valor, sin repetirlo de forma robótica.',
+].join(' ');
 
 const buildFallbackResponse = (request_type, prompt) => {
   switch (request_type) {
@@ -63,7 +77,41 @@ const buildFallbackResponse = (request_type, prompt) => {
   }
 };
 
-// Construye contexto real desde PostgreSQL según request_type
+const formatSessionSummary = (session) => {
+  const dateStr = session.session_date
+    ? new Date(session.session_date).toISOString().slice(0, 10)
+    : 'fecha desconocida';
+  const dayName = session.routine_day?.day_name || 'Sesión libre';
+  const rpeStr = session.perceived_exertion != null ? `RPE ${session.perceived_exertion}/10` : 'sin RPE';
+
+  const byExercise = new Map();
+  for (const s of session.set_record || []) {
+    const exName = s.routine_exercise?.exercise?.name || 'Ejercicio';
+    const current = byExercise.get(exName) || { sets: 0, maxWeight: null, reps: [] };
+    current.sets += 1;
+    if (s.weight_kg != null) {
+      const w = Number(s.weight_kg);
+      if (!Number.isNaN(w) && (current.maxWeight === null || w > current.maxWeight)) {
+        current.maxWeight = w;
+      }
+    }
+    if (s.reps_performed != null) current.reps.push(s.reps_performed);
+    byExercise.set(exName, current);
+  }
+
+  const exercisesText = [...byExercise.entries()]
+    .slice(0, 6)
+    .map(([name, info]) => {
+      const weightPart = info.maxWeight != null ? ` hasta ${info.maxWeight}kg` : '';
+      const repsPart = info.reps.length ? ` (${info.reps.join('/')} reps)` : '';
+      return `${name}: ${info.sets} series${weightPart}${repsPart}`;
+    })
+    .join('; ');
+
+  return `${dateStr} - ${dayName} (${rpeStr})${exercisesText ? ` -> ${exercisesText}` : ''}${session.notes ? ` | Nota: ${session.notes}` : ''}`;
+};
+
+// Construye contexto real y conciso desde PostgreSQL según request_type
 const buildDbContext = async (request_type, subjectId) => {
   if (request_type === 'GENERATE_ROUTINE') {
     const [profile, exercises] = await Promise.all([
@@ -82,15 +130,64 @@ const buildDbContext = async (request_type, subjectId) => {
     ].join('\n');
   }
 
-  if (request_type === 'LOAD_RECOMMENDATION') {
-    const sessions = await prisma.workout_session.findMany({
+  const sessionsToFetch = request_type === 'LOAD_RECOMMENDATION' ? 3 : 1;
+
+  const [profile, latestHistory, assignment, sessions] = await Promise.all([
+    prisma.client_profile.findUnique({
+      where: { user_id: subjectId },
+      select: {
+        primary_goal: true,
+        experience_level: true,
+        height: true,
+        initial_body_fat_percentage: true,
+        medical_condition: true,
+      },
+    }),
+    prisma.client_history.findFirst({
+      where: { client_id: subjectId },
+      orderBy: [{ recorded_date: 'desc' }, { id: 'desc' }],
+      select: { weight_kg: true, body_fat_percentage: true, recorded_date: true },
+    }),
+    prisma.routine_assignment.findFirst({
+      where: { client_id: subjectId, status: 'ACTIVE' },
+      orderBy: [{ start_date: 'desc' }, { id: 'desc' }],
+      select: {
+        routine: {
+          select: {
+            name: true,
+            goal: true,
+            difficulty_level: true,
+            routine_day: {
+              orderBy: { day_order: 'asc' },
+              select: {
+                day_name: true,
+                day_of_week: true,
+                routine_exercise: {
+                  orderBy: { exercise_order: 'asc' },
+                  select: {
+                    sets: true,
+                    reps_range: true,
+                    min_reps: true,
+                    max_reps: true,
+                    exercise: { select: { name: true } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    }),
+    prisma.workout_session.findMany({
       where: { client_id: subjectId },
       orderBy: [{ session_date: 'desc' }, { id: 'desc' }],
-      take: 3,
+      take: sessionsToFetch,
       select: {
         session_date: true,
         perceived_exertion: true,
         status: true,
+        notes: true,
+        routine_day: { select: { day_name: true } },
         set_record: {
           select: {
             set_number: true,
@@ -101,44 +198,49 @@ const buildDbContext = async (request_type, subjectId) => {
           },
         },
       },
-    });
-    return `Últimas 3 sesiones del usuario (con series y esfuerzo percibido): ${JSON.stringify(sessions)}`;
+    }),
+  ]);
+
+  const lines = [];
+
+  if (profile || latestHistory) {
+    const parts = [];
+    if (profile?.primary_goal) parts.push(`objetivo=${profile.primary_goal}`);
+    if (profile?.experience_level) parts.push(`nivel=${profile.experience_level}`);
+    if (latestHistory?.weight_kg != null) parts.push(`peso=${Number(latestHistory.weight_kg)}kg`);
+    if (profile?.height != null) parts.push(`estatura=${Number(profile.height)}cm`);
+    if (profile?.medical_condition) parts.push(`condición médica=${profile.medical_condition}`);
+    if (parts.length) lines.push(`Perfil del usuario: ${parts.join(', ')}.`);
   }
 
-  const assignment = await prisma.routine_assignment.findFirst({
-    where: { client_id: subjectId, status: 'ACTIVE' },
-    orderBy: [{ start_date: 'desc' }, { id: 'desc' }],
-    select: {
-      start_date: true,
-      end_date: true,
-      routine: {
-        select: {
-          name: true,
-          goal: true,
-          difficulty_level: true,
-          routine_day: {
-            orderBy: { day_order: 'asc' },
-            select: {
-              day_name: true,
-              routine_exercise: {
-                orderBy: { exercise_order: 'asc' },
-                select: {
-                  sets: true,
-                  min_reps: true,
-                  max_reps: true,
-                  target_weight_kg: true,
-                  exercise: { select: { name: true } },
-                },
-              },
-            },
-          },
-        },
-      },
-    },
-  });
-  return assignment
-    ? `Rutina ACTIVE actual del cliente: ${JSON.stringify(assignment)}`
-    : 'El cliente no tiene una rutina ACTIVE actualmente.';
+  if (assignment?.routine) {
+    const r = assignment.routine;
+    const daysSummary = (r.routine_day || [])
+      .map((d) => {
+        const dow = d.day_of_week && DAY_NAMES_ES[d.day_of_week] ? `${DAY_NAMES_ES[d.day_of_week]}: ` : '';
+        const exNames = (d.routine_exercise || [])
+          .slice(0, 5)
+          .map((re) => re.exercise?.name)
+          .filter(Boolean)
+          .join(', ');
+        return `${dow}${d.day_name}${exNames ? ` [${exNames}]` : ''}`;
+      })
+      .join(' | ');
+    lines.push(
+      `Rutina activa: "${r.name}" (objetivo=${r.goal}, nivel=${r.difficulty_level}, ${r.routine_day.length} días). Días: ${daysSummary || 'sin días'}.`
+    );
+  } else {
+    lines.push('Rutina activa: ninguna asignada actualmente.');
+  }
+
+  if (sessions && sessions.length > 0) {
+    const label = sessions.length === 1 ? 'Última sesión registrada' : `Últimas ${sessions.length} sesiones`;
+    lines.push(`${label}: ${sessions.map(formatSessionSummary).join(' || ')}.`);
+  } else {
+    lines.push('Sesiones registradas: aún no ha registrado entrenamientos.');
+  }
+
+  return lines.join('\n');
 };
 
 const DEFAULT_GEMINI_MODELS = ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite'];
@@ -148,10 +250,45 @@ const getCandidateGeminiModels = () => {
   return [...new Set([envModel, ...DEFAULT_GEMINI_MODELS].filter(Boolean))];
 };
 
-const generateAiResponse = async (request_type, prompt, dbContext) => {
+const truncateForContext = (text, maxLen = 450) => {
+  if (typeof text !== 'string') return '';
+  const clean = text.trim();
+  return clean.length > maxLen ? `${clean.slice(0, maxLen)}...` : clean;
+};
+
+const generateAiResponse = async ({
+  request_type,
+  prompt,
+  dbContext,
+  category = 'GENERAL',
+  recentChat = [],
+}) => {
   const apiKey = process.env.GEMINI_API_KEY;
 
   if (apiKey && apiKey.trim() !== '') {
+    const isRoutineJson = request_type === 'GENERATE_ROUTINE';
+    const systemParts = [CONTEXT_BY_TYPE[request_type] || CONTEXT_BY_TYPE.GENERAL_INQUIRY];
+    if (!isRoutineJson) {
+      if (CATEGORY_GUIDANCE[category]) systemParts.push(CATEGORY_GUIDANCE[category]);
+      systemParts.push(CHAT_STYLE_RULES);
+    }
+    if (dbContext) {
+      systemParts.push(`Contexto real del usuario en base de datos:\n${dbContext}`);
+    }
+
+    const contents = [];
+    if (!isRoutineJson && Array.isArray(recentChat) && recentChat.length > 0) {
+      for (const turn of recentChat) {
+        if (turn.prompt_sent) {
+          contents.push({ role: 'user', parts: [{ text: truncateForContext(turn.prompt_sent, 350) }] });
+        }
+        if (turn.ai_response) {
+          contents.push({ role: 'model', parts: [{ text: truncateForContext(turn.ai_response, 450) }] });
+        }
+      }
+    }
+    contents.push({ role: 'user', parts: [{ text: prompt }] });
+
     for (const model of getCandidateGeminiModels()) {
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
@@ -159,15 +296,13 @@ const generateAiResponse = async (request_type, prompt, dbContext) => {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
           body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  {
-                    text: `${CONTEXT_BY_TYPE[request_type]}\n\n${dbContext ? `Contexto de la base de datos:\n${dbContext}\n\n` : ''}Consulta del usuario: ${prompt}`,
-                  },
-                ],
-              },
-            ],
+            systemInstruction: {
+              parts: [{ text: systemParts.join('\n\n') }],
+            },
+            contents,
+            generationConfig: {
+              temperature: isRoutineJson ? 0.4 : 0.65,
+            },
           }),
           signal: AbortSignal.timeout(15000),
         });
@@ -176,7 +311,7 @@ const generateAiResponse = async (request_type, prompt, dbContext) => {
           const data = await response.json();
           const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
           if (typeof text === 'string' && text.trim() !== '') {
-            return text.trim();
+            return { text: text.trim(), source: 'GEMINI' };
           }
         }
         if (response.status !== 404) break;
@@ -186,7 +321,7 @@ const generateAiResponse = async (request_type, prompt, dbContext) => {
     }
   }
 
-  return buildFallbackResponse(request_type, prompt);
+  return { text: buildFallbackResponse(request_type, prompt), source: 'FALLBACK' };
 };
 
 // POST /api/ai/consult
@@ -200,7 +335,7 @@ const consultAi = async (req, res) => {
       });
     }
 
-    const { request_type, prompt_sent, target_client_id } = validation.data;
+    const { request_type, prompt_sent, category, target_client_id } = validation.data;
 
     let subjectId = req.user.id;
     if (target_client_id && req.user.role_code !== 'CLI') {
@@ -210,14 +345,39 @@ const consultAi = async (req, res) => {
       subjectId = target_client_id;
     }
 
+    const shouldLoadClientContext = req.user.role_code === 'CLI' || Boolean(target_client_id) || request_type === 'GENERATE_ROUTINE';
+
     let dbContext = '';
+    let recentChat = [];
     try {
-      dbContext = await buildDbContext(request_type, subjectId);
+      const [ctxResult, chatResult] = await Promise.all([
+        shouldLoadClientContext ? buildDbContext(request_type, subjectId) : Promise.resolve(''),
+        request_type !== 'GENERATE_ROUTINE'
+          ? prisma.ai_history.findMany({
+              where: {
+                user_id: req.user.id,
+                request_type: { not: 'GENERATE_ROUTINE' },
+              },
+              orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+              take: 4,
+              select: { prompt_sent: true, ai_response: true },
+            })
+          : Promise.resolve([]),
+      ]);
+      dbContext = ctxResult;
+      recentChat = chatResult.reverse();
     } catch (ctxErr) {
       dbContext = '';
+      recentChat = [];
     }
 
-    const ai_response = await generateAiResponse(request_type, prompt_sent, dbContext);
+    const { text: ai_response, source } = await generateAiResponse({
+      request_type,
+      prompt: prompt_sent,
+      dbContext,
+      category,
+      recentChat,
+    });
 
     const newRecord = await prisma.ai_history.create({
       data: {
@@ -229,7 +389,20 @@ const consultAi = async (req, res) => {
       include: aiHistoryInclude,
     });
 
-    res.status(201).json({ message: 'Consulta de IA registrada', consultation: newRecord });
+    res.status(201).json({
+      message: 'Consulta de IA registrada',
+      source,
+      category,
+      id: newRecord.id,
+      prompt: newRecord.prompt_sent,
+      response: newRecord.ai_response,
+      created_at: newRecord.created_at,
+      consultation: {
+        ...newRecord,
+        prompt: newRecord.prompt_sent,
+        response: newRecord.ai_response,
+      },
+    });
   } catch (error) {
     if (error.code === 'P2002') {
       return res.status(409).json({ error: 'Registro duplicado' });
@@ -247,18 +420,69 @@ const consultAi = async (req, res) => {
 // GET /api/ai/history
 const getAiHistory = async (req, res) => {
   try {
-    const history = await prisma.ai_history.findMany({
-      where: { user_id: req.user.id },
+    const onlyChatParam = req.query.onlyChat;
+    const includeRoutinesParam = req.query.includeRoutines;
+    const onlyChat =
+      onlyChatParam !== undefined
+        ? String(onlyChatParam).toLowerCase() !== 'false'
+        : String(includeRoutinesParam).toLowerCase() !== 'true';
+
+    const rawLimit = Number(req.query.limit);
+    const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 100) : 50;
+    const order = String(req.query.order || 'asc').toLowerCase() === 'desc' ? 'desc' : 'asc';
+
+    const where = {
+      user_id: req.user.id,
+      ...(onlyChat ? { request_type: { not: 'GENERATE_ROUTINE' } } : {}),
+    };
+
+    const records = await prisma.ai_history.findMany({
+      where,
       orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+      take: limit,
       include: aiHistoryInclude,
     });
 
-    res.status(200).json(history);
+    const ordered = order === 'asc' ? records.reverse() : records;
+
+    const formatted = ordered.map((item) => ({
+      id: item.id,
+      user_id: item.user_id,
+      request_type: item.request_type,
+      prompt: item.prompt_sent,
+      response: item.ai_response,
+      prompt_sent: item.prompt_sent,
+      ai_response: item.ai_response,
+      created_at: item.created_at,
+      users: item.users,
+    }));
+
+    res.status(200).json(formatted);
   } catch (error) {
     if (error.code === 'P2025') {
       return res.status(404).json({ error: 'Historial de IA no encontrado' });
     }
     res.status(500).json({ error: 'Error al obtener el historial de consultas de IA' });
+  }
+};
+
+// DELETE /api/ai/history
+const clearAiHistory = async (req, res) => {
+  try {
+    const deleteAll = String(req.query.all || 'false').toLowerCase() === 'true';
+    const where = {
+      user_id: req.user.id,
+      ...(deleteAll ? {} : { request_type: { not: 'GENERATE_ROUTINE' } }),
+    };
+
+    const result = await prisma.ai_history.deleteMany({ where });
+
+    res.status(200).json({
+      message: 'Historial de chat eliminado',
+      deleted_count: result.count,
+    });
+  } catch (error) {
+    res.status(500).json({ error: 'Error al limpiar el historial de IA' });
   }
 };
 
@@ -664,4 +888,4 @@ const generateStructuredRoutine = async (req, res) => {
   }
 };
 
-module.exports = { consultAi, getAiHistory, generateStructuredRoutine };
+module.exports = { consultAi, getAiHistory, clearAiHistory, generateStructuredRoutine };

@@ -182,6 +182,7 @@ model users {
   password_hash                                             String                @db.VarChar(255)
   gender                                                    enum_gender?
   birth_date                                                DateTime              @db.Date
+  avatar_id                                                 String?               @db.VarChar(50)
   profile_status                                            enum_profile_status?  @default(ACTIVE)
   created_at                                                DateTime?             @default(now()) @db.Timestamp(6)
   updated_at                                                DateTime?             @default(now()) @db.Timestamp(6)

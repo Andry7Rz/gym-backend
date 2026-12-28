@@ -53,6 +53,7 @@ const register = async (req, res) => {
         last_name: true,
         email: true,
         gender: true,
+        avatar_id: true,
         profile_status: true,
         created_at: true,
       },
@@ -131,6 +132,7 @@ const login = async (req, res) => {
         first_name: user.first_name,
         last_name: user.last_name,
         email: user.email,
+        avatar_id: user.avatar_id ?? null,
       },
     });
   } catch (error) {
