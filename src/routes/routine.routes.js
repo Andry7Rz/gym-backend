@@ -16,7 +16,7 @@ const { cacheMiddleware, invalidateCacheMiddleware } = require('../middlewares/c
 const router = Router();
 
 router.get('/my-routines', verifyToken, authorizeRoles('CLI'), getMyRoutines);
-router.get('/', verifyToken, cacheMiddleware({ prefix: 'routines', ttlSeconds: 300, scope: 'global' }), getRoutines);
+router.get('/', verifyToken, cacheMiddleware({ prefix: 'routines', ttlSeconds: 300, scope: 'user' }), getRoutines);
 router.get('/:id', verifyToken, cacheMiddleware({ prefix: 'routines', ttlSeconds: 300, scope: 'global' }), getRoutineById);
 
 router.post('/', verifyToken, authorizeRoles('ADM', 'TRN', 'CLI'), invalidateCacheMiddleware(['routines', 'assignments']), createRoutine);

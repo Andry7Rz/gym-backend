@@ -906,14 +906,35 @@ const cloneRoutine = async (req, res) => {
   }
 };
 
-// GET /api/routines
+// GET /api/routines (TRN ve sus rutinas creadas; ADM ve todas)
 const getRoutines = async (req, res) => {
   try {
+    const where =
+      req.user.role_code === 'TRN'
+        ? {
+            OR: [
+              { trainer_id: req.user.id },
+              { created_by_user_id: req.user.id },
+            ],
+          }
+        : {};
+
     const routines = await prisma.routine.findMany({
-      orderBy: { id: 'asc' },
+      where,
+      orderBy: { id: 'desc' },
       include: routineInclude,
     });
-    res.status(200).json(routines);
+
+    const formatted = routines.map((routine) => {
+      const mobile = formatRoutineForMobile(routine);
+      return {
+        ...routine,
+        trainer: mobile.trainer,
+        days: mobile.days,
+      };
+    });
+
+    res.status(200).json(formatted);
   } catch (error) {
     res.status(500).json({ error: 'Error al obtener rutinas' });
   }

@@ -63,17 +63,18 @@ const createAssignment = async (req, res) => {
       return res.status(403).json({ error: 'El cliente no tiene una relación ACTIVE con este entrenador' });
     }
 
-    const now = new Date();
-    const today = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
-    const activeSubscription = await prisma.client_subscription.findFirst({
-      where: { client_id, trainer_id: req.user.id, status: 'ACTIVE', end_date: { gte: today } },
-      select: { id: true },
-    });
-    if (!activeSubscription) {
-      return res.status(403).json({
-        error: 'El cliente no tiene una mensualidad ACTIVE vigente; registra o renueva su suscripción antes de asignar una rutina',
-      });
-    }
+    // TODO: reactivar validación de suscripción al integrar Stripe
+    // const now = new Date();
+    // const today = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+    // const activeSubscription = await prisma.client_subscription.findFirst({
+    //   where: { client_id, trainer_id: req.user.id, status: 'ACTIVE', end_date: { gte: today } },
+    //   select: { id: true },
+    // });
+    // if (!activeSubscription) {
+    //   return res.status(403).json({
+    //     error: 'El cliente no tiene una mensualidad ACTIVE vigente; registra o renueva su suscripción antes de asignar una rutina',
+    //   });
+    // }
 
     const newAssignment = await prisma.$transaction(async (tx) => {
       await tx.routine_assignment.updateMany({
