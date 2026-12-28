@@ -3,8 +3,10 @@ const {
   createTrainerClientSchema,
   requestTrainerSchema,
   clientIdParamSchema,
+  userIdParamSchema,
   updateStatusSchema,
 } = require('../schemas/trainerClient.schema');
+const { findTrainerByFlexibleInviteCode } = require('../utils/inviteCode');
 
 // POST /api/trainer-client  (TRN, ADM)
 const createTrainerClient = async (req, res) => {
@@ -92,7 +94,7 @@ const getMyClients = async (req, res) => {
   }
 };
 
-// POST /api/trainer-client/request  (solo CLI)
+// POST /api/trainer-client/request  (solo CLI - vinculación por código flexible, crea/reactiva en estado PENDING)
 const requestTrainer = async (req, res) => {
   try {
     const validation = requestTrainerSchema.safeParse(req.body);
@@ -103,16 +105,41 @@ const requestTrainer = async (req, res) => {
       });
     }
 
-    const trainerProfile = await prisma.trainer_profile.findUnique({
-      where: { invite_code: validation.data.invite_code },
-    });
-    if (!trainerProfile) {
+    const trainerProfile = await findTrainerByFlexibleInviteCode(validation.data.invite_code);
+    if (!trainerProfile || trainerProfile.users?.profile_status !== 'ACTIVE') {
       return res.status(404).json({ error: 'Código de invitación no válido' });
     }
 
-    const clientProfile = await prisma.client_profile.findUnique({ where: { user_id: req.user.id } });
-    if (!clientProfile) {
-      return res.status(400).json({ error: 'Debes crear tu perfil de cliente antes de solicitar un entrenador' });
+    const existing = await prisma.trainer_client.findUnique({
+      where: {
+        trainer_id_client_id: {
+          trainer_id: trainerProfile.user_id,
+          client_id: req.user.id,
+        },
+      },
+    });
+
+    if (existing) {
+      if (existing.status === 'ACTIVE') {
+        return res.status(409).json({ error: 'Ya estás vinculado con este entrenador' });
+      }
+      if (existing.status === 'PENDING') {
+        return res.status(409).json({ error: 'Ya tienes una solicitud pendiente con este entrenador' });
+      }
+
+      const link = await prisma.trainer_client.update({
+        where: {
+          trainer_id_client_id: {
+            trainer_id: trainerProfile.user_id,
+            client_id: req.user.id,
+          },
+        },
+        data: {
+          status: 'PENDING',
+          assigned_at: new Date(),
+        },
+      });
+      return res.status(201).json({ message: 'Solicitud enviada', link });
     }
 
     const link = await prisma.trainer_client.create({
@@ -185,4 +212,65 @@ const updateRequestStatus = async (req, res) => {
   }
 };
 
-module.exports = { createTrainerClient, getMyClients, requestTrainer, getPendingRequests, updateRequestStatus };
+// DELETE /api/trainer-client/:userId  (CLI cancela/desvincula trainerId; TRN rechaza/desvincula clientId)
+const unlinkTrainerClient = async (req, res) => {
+  try {
+    const params = userIdParamSchema.safeParse(req.params);
+    if (!params.success) {
+      return res.status(400).json({
+        error: 'ID inválido',
+        detalles: params.error.issues.map((i) => i.message),
+      });
+    }
+
+    const otherUserId = params.data.userId;
+    const trainer_id = req.user.role_code === 'TRN' ? req.user.id : otherUserId;
+    const client_id = req.user.role_code === 'CLI' ? req.user.id : otherUserId;
+
+    const existing = await prisma.trainer_client.findUnique({
+      where: { trainer_id_client_id: { trainer_id, client_id } },
+    });
+
+    if (!existing || !['ACTIVE', 'PENDING'].includes(existing.status)) {
+      return res.status(404).json({ error: 'No existe una solicitud pendiente o vinculación activa' });
+    }
+
+    if (existing.status === 'PENDING') {
+      await prisma.trainer_client.delete({
+        where: { trainer_id_client_id: { trainer_id, client_id } },
+      });
+      return res.status(200).json({
+        message: 'Solicitud cancelada',
+        action: 'CANCELLED',
+        trainer_id,
+        client_id,
+      });
+    }
+
+    await prisma.trainer_client.update({
+      where: { trainer_id_client_id: { trainer_id, client_id } },
+      data: { status: 'INACTIVE' },
+    });
+
+    return res.status(200).json({
+      message: 'Vinculación finalizada',
+      action: 'UNLINKED',
+      trainer_id,
+      client_id,
+    });
+  } catch (error) {
+    if (error.code === 'P2025') {
+      return res.status(404).json({ error: 'Vinculación no encontrada' });
+    }
+    res.status(500).json({ error: 'Error al cancelar o finalizar la vinculación' });
+  }
+};
+
+module.exports = {
+  createTrainerClient,
+  getMyClients,
+  requestTrainer,
+  getPendingRequests,
+  updateRequestStatus,
+  unlinkTrainerClient,
+};

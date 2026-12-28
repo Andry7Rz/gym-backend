@@ -4,15 +4,10 @@ const {
   createClientProfileSchema,
   updateMyProfileSchema,
 } = require('../schemas/profile.schema');
-
-const INVITE_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-const generateInviteCode = () => {
-  let code = '';
-  for (let i = 0; i < 4; i++) {
-    code += INVITE_CHARS[Math.floor(Math.random() * INVITE_CHARS.length)];
-  }
-  return `COACH-${code}`;
-};
+const {
+  generateInviteCode,
+  ensureTrainerInviteCode,
+} = require('../utils/inviteCode');
 
 const calculateAge = (birthDate) => {
   if (!birthDate) return null;
@@ -98,9 +93,15 @@ const buildFullProfileResponse = async (userId) => {
       }
     : null;
 
+  let ensuredInviteCode = user.trainer_profile?.invite_code ?? null;
+  if (user.trainer_profile && !ensuredInviteCode) {
+    ensuredInviteCode = await ensureTrainerInviteCode(user.trainer_profile);
+  }
+
   const trainerProfile = user.trainer_profile
     ? {
         ...user.trainer_profile,
+        invite_code: ensuredInviteCode,
         bio: user.trainer_profile.biography ?? null,
         experience_years: user.trainer_profile.years_experience ?? null,
       }
@@ -323,13 +324,16 @@ const updateMyProfile = async (req, res) => {
       if (roleCode === 'TRN' && Object.keys(trainerUpdate).length > 0) {
         const existingTrainer = await tx.trainer_profile.findUnique({
           where: { user_id: userId },
-          select: { id: true },
+          select: { id: true, invite_code: true },
         });
 
         if (existingTrainer) {
           await tx.trainer_profile.update({
             where: { user_id: userId },
-            data: trainerUpdate,
+            data: {
+              ...trainerUpdate,
+              ...(existingTrainer.invite_code ? {} : { invite_code: generateInviteCode() }),
+            },
           });
         } else if (trainerUpdate.specialty) {
           await tx.trainer_profile.create({
