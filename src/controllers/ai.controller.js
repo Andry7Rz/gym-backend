@@ -243,10 +243,38 @@ const buildDbContext = async (request_type, subjectId) => {
   return lines.join('\n');
 };
 
-const DEFAULT_GEMINI_MODELS = ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite'];
+const DEFAULT_GEMINI_MODELS = [
+  'gemini-flash-lite-latest',
+  'gemini-2.5-flash',
+  'gemini-3.5-flash-lite',
+];
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const isRetiredGeminiModel = (model) => {
+  if (typeof model !== 'string') return false;
+  const normalized = model.trim().toLowerCase().replace(/^models\//, '');
+  if (!normalized) return false;
+  return (
+    normalized === 'gemini-pro' ||
+    normalized === 'gemini-pro-vision' ||
+    /^gemini-1(\.0|\.5)?-/.test(normalized) ||
+    /^gemini-2\.0-/.test(normalized)
+  );
+};
 
 const getCandidateGeminiModels = () => {
-  const envModel = process.env.GEMINI_MODEL && process.env.GEMINI_MODEL.trim();
+  const rawEnvModel = process.env.GEMINI_MODEL && process.env.GEMINI_MODEL.trim();
+  let envModel = null;
+
+  if (rawEnvModel) {
+    if (isRetiredGeminiModel(rawEnvModel)) {
+      console.warn('[AI_CONSULT_WARN] Modelo retirado en GEMINI_MODEL ignorado:', rawEnvModel);
+    } else {
+      envModel = rawEnvModel.replace(/^models\//i, '');
+    }
+  }
+
   return [...new Set([envModel, ...DEFAULT_GEMINI_MODELS].filter(Boolean))];
 };
 
@@ -256,6 +284,110 @@ const truncateForContext = (text, maxLen = 450) => {
   return clean.length > maxLen ? `${clean.slice(0, maxLen)}...` : clean;
 };
 
+const sanitizeErrorMessage = (msg, apiKey) => {
+  let text = typeof msg === 'string' ? msg : String(msg || 'Unknown error');
+  if (apiKey) {
+    text = text.split(apiKey).join('[REDACTED]');
+  }
+  return text.replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]').slice(0, 500);
+};
+
+const buildValidMultiTurnContents = (recentChat, cleanPrompt, isRoutineJson) => {
+  const contents = [];
+
+  if (!isRoutineJson && Array.isArray(recentChat) && recentChat.length > 0) {
+    for (const turn of recentChat) {
+      const userText = truncateForContext(turn?.prompt_sent, 350);
+      const modelText = truncateForContext(turn?.ai_response, 450);
+      if (userText.length > 0 && modelText.length > 0) {
+        contents.push({ role: 'user', parts: [{ text: userText }] });
+        contents.push({ role: 'model', parts: [{ text: modelText }] });
+      }
+    }
+  }
+
+  contents.push({ role: 'user', parts: [{ text: cleanPrompt }] });
+  return contents;
+};
+
+const buildSingleTurnContents = (recentChat, cleanPrompt, isRoutineJson) => {
+  if (isRoutineJson || !Array.isArray(recentChat) || recentChat.length === 0) {
+    return [{ role: 'user', parts: [{ text: cleanPrompt }] }];
+  }
+
+  const summaryLines = [];
+  for (const turn of recentChat) {
+    const userText = truncateForContext(turn?.prompt_sent, 200);
+    const modelText = truncateForContext(turn?.ai_response, 250);
+    if (userText.length > 0 && modelText.length > 0) {
+      summaryLines.push(`Usuario: ${userText}`);
+      summaryLines.push(`Asistente: ${modelText}`);
+    }
+  }
+
+  const text =
+    summaryLines.length > 0
+      ? `Resumen de conversación previa:\n${summaryLines.join('\n')}\n\nNueva consulta del usuario:\n${cleanPrompt}`
+      : cleanPrompt;
+
+  return [{ role: 'user', parts: [{ text }] }];
+};
+
+const callGeminiGenerateContent = async ({ apiKey, model, systemText, contents, temperature }) => {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+  const payload = {
+    contents,
+    generationConfig: {
+      temperature,
+    },
+  };
+
+  if (systemText && systemText.trim().length > 0) {
+    payload.systemInstruction = {
+      parts: [{ text: systemText.trim() }],
+    };
+  }
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(20000),
+  });
+
+  if (!response.ok) {
+    const rawBody = await response.text().catch(() => '');
+    let detail = rawBody;
+    try {
+      const parsed = JSON.parse(rawBody);
+      detail = parsed?.error?.message || rawBody;
+    } catch (_) {
+      // Mantener rawBody si no es JSON
+    }
+    const err = new Error(detail || `HTTP ${response.status} ${response.statusText}`);
+    err.status = response.status;
+    throw err;
+  }
+
+  const data = await response.json();
+  const parts = data?.candidates?.[0]?.content?.parts;
+  const text = Array.isArray(parts)
+    ? parts
+        .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+        .join('')
+        .trim()
+    : '';
+
+  if (!text) {
+    const finishReason = data?.candidates?.[0]?.finishReason || 'EMPTY_RESPONSE';
+    const err = new Error(`Gemini devolvió respuesta vacía (${finishReason})`);
+    err.status = 502;
+    throw err;
+  }
+
+  return text;
+};
+
 const generateAiResponse = async ({
   request_type,
   prompt,
@@ -263,60 +395,96 @@ const generateAiResponse = async ({
   category = 'GENERAL',
   recentChat = [],
 }) => {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim();
+  const cleanPrompt = typeof prompt === 'string' ? prompt.trim() : '';
 
-  if (apiKey && apiKey.trim() !== '') {
-    const isRoutineJson = request_type === 'GENERATE_ROUTINE';
-    const systemParts = [CONTEXT_BY_TYPE[request_type] || CONTEXT_BY_TYPE.GENERAL_INQUIRY];
-    if (!isRoutineJson) {
-      if (CATEGORY_GUIDANCE[category]) systemParts.push(CATEGORY_GUIDANCE[category]);
-      systemParts.push(CHAT_STYLE_RULES);
-    }
-    if (dbContext) {
-      systemParts.push(`Contexto real del usuario en base de datos:\n${dbContext}`);
-    }
+  if (!apiKey) {
+    console.error('[AI_CONSULT_ERROR]', {
+      model: null,
+      status: null,
+      message: 'GEMINI_API_KEY no configurada en el entorno',
+    });
+    return { text: buildFallbackResponse(request_type, prompt), source: 'FALLBACK' };
+  }
 
-    const contents = [];
-    if (!isRoutineJson && Array.isArray(recentChat) && recentChat.length > 0) {
-      for (const turn of recentChat) {
-        if (turn.prompt_sent) {
-          contents.push({ role: 'user', parts: [{ text: truncateForContext(turn.prompt_sent, 350) }] });
-        }
-        if (turn.ai_response) {
-          contents.push({ role: 'model', parts: [{ text: truncateForContext(turn.ai_response, 450) }] });
+  if (!cleanPrompt) {
+    return { text: buildFallbackResponse(request_type, prompt), source: 'FALLBACK' };
+  }
+
+  const isRoutineJson = request_type === 'GENERATE_ROUTINE';
+  const systemParts = [CONTEXT_BY_TYPE[request_type] || CONTEXT_BY_TYPE.GENERAL_INQUIRY];
+  if (!isRoutineJson) {
+    if (CATEGORY_GUIDANCE[category]) systemParts.push(CATEGORY_GUIDANCE[category]);
+    systemParts.push(CHAT_STYLE_RULES);
+  }
+  if (dbContext && typeof dbContext === 'string' && dbContext.trim().length > 0) {
+    systemParts.push(`Contexto real del usuario en base de datos:\n${dbContext.trim()}`);
+  }
+  const systemText = systemParts.join('\n\n');
+  const temperature = isRoutineJson ? 0.4 : 0.65;
+
+  const multiTurnContents = buildValidMultiTurnContents(recentChat, cleanPrompt, isRoutineJson);
+  const singleTurnContents = buildSingleTurnContents(recentChat, cleanPrompt, isRoutineJson);
+
+  for (const model of getCandidateGeminiModels()) {
+    try {
+      const text = await callGeminiGenerateContent({
+        apiKey,
+        model,
+        systemText,
+        contents: multiTurnContents,
+        temperature,
+      });
+      return { text, source: 'GEMINI' };
+    } catch (error) {
+      console.error('[AI_CONSULT_ERROR]', {
+        model,
+        mode: multiTurnContents.length > 1 ? 'multi-turn' : 'single-turn',
+        status: error.status ?? null,
+        message: sanitizeErrorMessage(error.message, apiKey),
+      });
+
+      // Si falló por alta demanda transitoria (503/429), reintentar brevemente una vez antes de pasar al siguiente modelo
+      if (error.status === 503 || error.status === 429) {
+        try {
+          await sleep(1200);
+          const retryText = await callGeminiGenerateContent({
+            apiKey,
+            model,
+            systemText,
+            contents: multiTurnContents,
+            temperature,
+          });
+          return { text: retryText, source: 'GEMINI' };
+        } catch (retryError) {
+          console.error('[AI_CONSULT_ERROR]', {
+            model,
+            mode: 'transient-retry',
+            status: retryError.status ?? null,
+            message: sanitizeErrorMessage(retryError.message, apiKey),
+          });
         }
       }
-    }
-    contents.push({ role: 'user', parts: [{ text: prompt }] });
 
-    for (const model of getCandidateGeminiModels()) {
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-        const response = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-          body: JSON.stringify({
-            systemInstruction: {
-              parts: [{ text: systemParts.join('\n\n') }],
-            },
-            contents,
-            generationConfig: {
-              temperature: isRoutineJson ? 0.4 : 0.65,
-            },
-          }),
-          signal: AbortSignal.timeout(15000),
-        });
-
-        if (response.ok) {
-          const data = await response.json();
-          const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (typeof text === 'string' && text.trim() !== '') {
-            return { text: text.trim(), source: 'GEMINI' };
-          }
+      // Si falló por formato en multi-turno (400), reintentar limpio en un solo mensaje user
+      if (error.status === 400 && multiTurnContents.length > 1) {
+        try {
+          const retryText = await callGeminiGenerateContent({
+            apiKey,
+            model,
+            systemText,
+            contents: singleTurnContents,
+            temperature,
+          });
+          return { text: retryText, source: 'GEMINI' };
+        } catch (retryError) {
+          console.error('[AI_CONSULT_ERROR]', {
+            model,
+            mode: 'single-turn-retry',
+            status: retryError.status ?? null,
+            message: sanitizeErrorMessage(retryError.message, apiKey),
+          });
         }
-        if (response.status !== 404) break;
-      } catch (err) {
-        break;
       }
     }
   }
