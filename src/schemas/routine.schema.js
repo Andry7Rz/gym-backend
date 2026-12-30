@@ -114,11 +114,35 @@ const createRoutineSchema = z.object({
   difficulty_level: difficultySchema,
   estimated_duration_weeks: smallInt.nullable().optional(),
   origin: z.enum(['TRAINER', 'AI', 'CLIENT']).optional(),
+  is_public: z.boolean().optional(),
   activate: z.boolean().optional().default(false),
   days: z.array(routineDaySchema).min(1, 'La rutina debe tener al menos 1 día'),
 });
 
 const updateRoutineSchema = createRoutineSchema;
+
+const updateRoutineVisibilitySchema = z.object({
+  is_public: z.boolean({ error: 'is_public debe ser un valor booleano' }),
+});
+
+const publicRoutinesQuerySchema = z.object({
+  search: z.string().trim().max(100).optional(),
+  goal: z
+    .preprocess(
+      (v) => (v == null || v === '' ? undefined : normalizeGoal(v)),
+      z.enum(['HYPERTROPHY', 'STRENGTH', 'FAT_LOSS', 'HEALTH']).optional()
+    ),
+  difficulty: z
+    .preprocess(
+      (v) => (v == null || v === '' ? undefined : normalizeDifficulty(v)),
+      z.enum(['BEGINNER', 'INTERMEDIATE', 'ADVANCED']).optional()
+    ),
+  days: z
+    .preprocess(
+      (v) => (v == null || v === '' ? undefined : Number(v)),
+      z.number().int().min(1).max(14).optional()
+    ),
+});
 
 const cloneRoutineBodySchema = z
   .object({
@@ -135,6 +159,8 @@ const routineIdParamSchema = z.object({
 module.exports = {
   createRoutineSchema,
   updateRoutineSchema,
+  updateRoutineVisibilitySchema,
+  publicRoutinesQuerySchema,
   cloneRoutineBodySchema,
   routineIdParamSchema,
   normalizeGoal,

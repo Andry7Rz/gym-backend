@@ -2,6 +2,8 @@ const prisma = require('../config/prisma');
 const {
   createRoutineSchema,
   updateRoutineSchema,
+  updateRoutineVisibilitySchema,
+  publicRoutinesQuerySchema,
   cloneRoutineBodySchema,
   routineIdParamSchema,
 } = require('../schemas/routine.schema');
@@ -12,6 +14,19 @@ const safeUserSelect = {
   last_name: true,
   email: true,
   role_code: true,
+};
+
+const publicAuthorSelect = {
+  id: true,
+  first_name: true,
+  last_name: true,
+  avatar_id: true,
+  role_code: true,
+  trainer_profile: {
+    select: {
+      specialty: true,
+    },
+  },
 };
 
 const routineInclude = {
@@ -206,6 +221,8 @@ const formatRoutineForMobile = (routine, { is_active = false, assignment_id = nu
     difficulty_level: routine.difficulty_level,
     estimated_duration_weeks: routine.estimated_duration_weeks ?? null,
     origin: routine.origin || 'TRAINER',
+    is_public: Boolean(routine.is_public),
+    saves_count: routine.saves_count ?? 0,
     trainer_id: routine.trainer_id ?? null,
     created_by_user_id: routine.created_by_user_id ?? null,
     is_active: Boolean(is_active),
@@ -271,12 +288,14 @@ const createRoutine = async (req, res) => {
       difficulty_level,
       estimated_duration_weeks,
       origin: requestedOrigin,
+      is_public: requestedIsPublic,
       activate,
       days,
     } = validation.data;
 
     let origin = 'TRAINER';
     let trainer_id = req.user.id;
+    const is_public = req.user.role_code === 'CLI' ? false : Boolean(requestedIsPublic);
 
     if (req.user.role_code === 'CLI') {
       if (requestedOrigin === 'TRAINER') {
@@ -330,6 +349,7 @@ const createRoutine = async (req, res) => {
           goal,
           difficulty_level,
           estimated_duration_weeks: estimated_duration_weeks ?? null,
+          is_public,
           routine_day: {
             create: buildDaysCreateInput(normalisedDaysInput),
           },
@@ -572,6 +592,7 @@ const updateRoutine = async (req, res) => {
       difficulty_level,
       estimated_duration_weeks,
       origin: requestedOrigin,
+      is_public: requestedIsPublic,
       activate,
       days,
     } = validation.data;
@@ -593,6 +614,13 @@ const updateRoutine = async (req, res) => {
     } else if (req.user.role_code === 'ADM' && requestedOrigin) {
       nextOrigin = requestedOrigin;
     }
+
+    const nextIsPublic =
+      req.user.role_code === 'CLI'
+        ? false
+        : requestedIsPublic !== undefined
+          ? Boolean(requestedIsPublic)
+          : existing.is_public;
 
     const normalisedDaysInput = days.map((d, idx) => ({
       ...d,
@@ -623,6 +651,7 @@ const updateRoutine = async (req, res) => {
             difficulty_level,
             estimated_duration_weeks: estimated_duration_weeks ?? null,
             origin: nextOrigin,
+            is_public: nextIsPublic,
             routine_day: {
               create: buildDaysCreateInput(normalisedDaysInput),
             },
@@ -711,6 +740,7 @@ const updateRoutine = async (req, res) => {
             difficulty_level,
             estimated_duration_weeks: estimated_duration_weeks ?? null,
             origin: nextOrigin,
+            is_public: nextIsPublic,
           },
           include: routineInclude,
         });
@@ -827,6 +857,7 @@ const cloneRoutine = async (req, res) => {
     // Si un CLI intenta clonar una rutina privada de OTRO cliente, bloquear (anti-IDOR)
     if (
       req.user.role_code === 'CLI' &&
+      !source.is_public &&
       source.origin !== 'TRAINER' &&
       source.created_by_user_id != null &&
       source.created_by_user_id !== req.user.id
@@ -842,6 +873,13 @@ const cloneRoutine = async (req, res) => {
     const activate = Boolean(bodyValidation.data.activate);
 
     const result = await prisma.$transaction(async (tx) => {
+      if (source.is_public) {
+        await tx.routine.update({
+          where: { id: source.id },
+          data: { saves_count: { increment: 1 } },
+        });
+      }
+
       const cloned = await tx.routine.create({
         data: {
           trainer_id: isClient ? null : req.user.id,
@@ -852,6 +890,8 @@ const cloneRoutine = async (req, res) => {
           goal: source.goal,
           difficulty_level: source.difficulty_level,
           estimated_duration_weeks: source.estimated_duration_weeks,
+          is_public: false,
+          saves_count: 0,
           routine_day: {
             create: source.routine_day.map((day) => ({
               day_name: day.day_name,
@@ -953,6 +993,8 @@ const getRoutines = async (req, res) => {
       const { _count, ...routineData } = routine;
       return {
         ...routineData,
+        is_public: Boolean(routineData.is_public),
+        saves_count: routineData.saves_count ?? 0,
         ...(isTrainer
           ? { assigned_clients_count: _count?.routine_assignment ?? 0 }
           : {}),
@@ -964,6 +1006,180 @@ const getRoutines = async (req, res) => {
     res.status(200).json(formatted);
   } catch (error) {
     res.status(500).json({ error: 'Error al obtener rutinas' });
+  }
+};
+
+// GET /api/routines/public (CLI, TRN, ADM)
+const getPublicRoutines = async (req, res) => {
+  try {
+    const queryValidation = publicRoutinesQuerySchema.safeParse(req.query);
+    if (!queryValidation.success) {
+      return res.status(400).json({
+        error: 'Parámetros de búsqueda inválidos',
+        detalles: queryValidation.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
+      });
+    }
+
+    const { search, goal, difficulty, days } = queryValidation.data;
+
+    const where = {
+      is_public: true,
+      AND: [
+        {
+          OR: [
+            { created_by: { role_code: { in: ['TRN', 'ADM'] } } },
+            {
+              created_by_user_id: null,
+              users: { role_code: { in: ['TRN', 'ADM'] } },
+            },
+          ],
+        },
+      ],
+    };
+
+    if (search) {
+      where.AND.push({
+        OR: [
+          { name: { contains: search, mode: 'insensitive' } },
+          { description: { contains: search, mode: 'insensitive' } },
+        ],
+      });
+    }
+
+    if (goal) {
+      where.goal = goal;
+    }
+
+    if (difficulty) {
+      where.difficulty_level = difficulty;
+    }
+
+    const routines = await prisma.routine.findMany({
+      where,
+      orderBy: [{ saves_count: 'desc' }, { id: 'desc' }],
+      include: {
+        users: { select: publicAuthorSelect },
+        created_by: { select: publicAuthorSelect },
+        routine_day: {
+          orderBy: [{ day_of_week: 'asc' }, { day_order: 'asc' }],
+          include: {
+            routine_exercise: {
+              orderBy: { exercise_order: 'asc' },
+              include: { exercise: true },
+            },
+          },
+        },
+      },
+    });
+
+    const filtered =
+      days != null
+        ? routines.filter((r) => (r.routine_day?.length ?? 0) === days)
+        : routines;
+
+    const formatted = filtered.map((routine) => {
+      const mobile = formatRoutineForMobile(routine);
+      const authorUser = routine.created_by || routine.users;
+      const author = authorUser
+        ? {
+            id: authorUser.id,
+            first_name: authorUser.first_name,
+            last_name: authorUser.last_name,
+            full_name: `${authorUser.first_name} ${authorUser.last_name}`.trim(),
+            avatar_id: authorUser.avatar_id ?? null,
+            role_code: authorUser.role_code,
+            specialty: authorUser.trainer_profile?.specialty ?? null,
+          }
+        : null;
+
+      const days_count = mobile.days.length;
+      const exercises_count = mobile.days.reduce((sum, d) => sum + d.exercises.length, 0);
+
+      return {
+        id: routine.id,
+        name: routine.name,
+        description: routine.description ?? null,
+        goal: routine.goal,
+        difficulty_level: routine.difficulty_level,
+        origin: routine.origin || 'TRAINER',
+        is_public: Boolean(routine.is_public),
+        saves_count: routine.saves_count ?? 0,
+        days_count,
+        exercises_count,
+        author,
+        days: mobile.days,
+      };
+    });
+
+    res.status(200).json(formatted);
+  } catch (error) {
+    res.status(500).json({ error: 'Error al obtener la biblioteca pública de rutinas' });
+  }
+};
+
+// PATCH /api/routines/:id/visibility (TRN propias, ADM cualquiera)
+const updateRoutineVisibility = async (req, res) => {
+  try {
+    if (req.user.role_code === 'CLI') {
+      return res.status(403).json({
+        error: 'Solo entrenadores y administradores pueden cambiar la visibilidad de una rutina',
+      });
+    }
+
+    const params = routineIdParamSchema.safeParse(req.params);
+    if (!params.success) {
+      return res.status(400).json({
+        error: 'ID inválido',
+        detalles: params.error.issues.map((i) => i.message),
+      });
+    }
+
+    const validation = updateRoutineVisibilitySchema.safeParse(req.body);
+    if (!validation.success) {
+      return res.status(400).json({
+        error: 'Datos inválidos',
+        detalles: validation.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
+      });
+    }
+
+    const routineId = params.data.id;
+    const existing = await prisma.routine.findUnique({ where: { id: routineId } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Rutina no encontrada' });
+    }
+
+    if (
+      req.user.role_code === 'TRN' &&
+      existing.trainer_id !== req.user.id &&
+      existing.created_by_user_id !== req.user.id
+    ) {
+      return res.status(403).json({
+        error: 'No tienes permiso para cambiar la visibilidad de esta rutina',
+      });
+    }
+
+    const updated = await prisma.routine.update({
+      where: { id: routineId },
+      data: { is_public: validation.data.is_public },
+      select: {
+        id: true,
+        name: true,
+        is_public: true,
+        saves_count: true,
+      },
+    });
+
+    res.status(200).json({
+      message: updated.is_public
+        ? 'Rutina publicada en la biblioteca pública'
+        : 'Rutina ocultada de la biblioteca pública',
+      routine: updated,
+    });
+  } catch (error) {
+    if (error.code === 'P2025') {
+      return res.status(404).json({ error: 'Rutina no encontrada' });
+    }
+    res.status(500).json({ error: 'Error al actualizar la visibilidad de la rutina' });
   }
 };
 
@@ -989,6 +1205,8 @@ const getRoutineById = async (req, res) => {
     const formatted = formatRoutineForMobile(routine);
     res.status(200).json({
       ...routine,
+      is_public: Boolean(routine.is_public),
+      saves_count: routine.saves_count ?? 0,
       trainer: formatted.trainer,
       days: formatted.days,
     });
@@ -1003,8 +1221,10 @@ const getRoutineById = async (req, res) => {
 module.exports = {
   createRoutine,
   getMyRoutines,
+  getPublicRoutines,
   activateRoutine,
   updateRoutine,
+  updateRoutineVisibility,
   deleteRoutine,
   cloneRoutine,
   getRoutines,

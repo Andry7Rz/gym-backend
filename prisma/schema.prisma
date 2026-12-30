@@ -80,6 +80,8 @@ model routine {
   goal                     enum_goal
   difficulty_level         enum_level           @default(INTERMEDIATE)
   estimated_duration_weeks Int?                 @db.SmallInt
+  is_public                Boolean              @default(false)
+  saves_count              Int                  @default(0)
   users                    users?               @relation("routine_trainer_idTousers", fields: [trainer_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   created_by               users?               @relation("routine_created_by_user_idTousers", fields: [created_by_user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   routine_assignment       routine_assignment[]
